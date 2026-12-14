@@ -1,0 +1,65 @@
+"""Settings read from the environment and the git-ignored .env file.
+
+Secrets are held as SecretStr so they never appear in reprs or logs.
+"""
+
+from decimal import Decimal
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=(REPO_ROOT / ".env", ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # Database
+    postgres_user: str = "procurement"
+    postgres_password: SecretStr = SecretStr("")
+    postgres_db: str = "procurement"
+    db_host: str = "localhost"
+    db_port: int = 5432
+    mcp_db_user: str = "pa_mcp"
+    mcp_db_password: SecretStr = SecretStr("")
+    api_db_user: str = "pa_api"
+    api_db_password: SecretStr = SecretStr("")
+
+    # LLM (used from Stage 2 on)
+    gemini_api_key: SecretStr = SecretStr("")
+
+    # Business settings
+    agent_commission_rate: Decimal = Decimal("0.03")
+    # Basis for the item's minimum shelf life: "remaining" (strict, default) or "total"
+    shelf_life_min_basis: Literal["remaining", "total"] = "remaining"
+
+    # Paths
+    data_dir: Path = REPO_ROOT / "data"
+
+    def db_url(self, role: Literal["owner", "mcp", "api"] = "owner", database: str | None = None) -> URL:
+        user, password = {
+            "owner": (self.postgres_user, self.postgres_password),
+            "mcp": (self.mcp_db_user, self.mcp_db_password),
+            "api": (self.api_db_user, self.api_db_password),
+        }[role]
+        return URL.create(
+            "postgresql+psycopg",
+            username=user,
+            password=password.get_secret_value(),
+            host=self.db_host,
+            port=self.db_port,
+            database=database or self.postgres_db,
+        )
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

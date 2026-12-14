@@ -1,0 +1,176 @@
+"""Database tests: the seed load, money precision, and the approval guards.
+
+Runs against a throwaway `procurement_test` database in the compose PostgreSQL.
+"""
+
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import func, insert, select, text, update
+from sqlalchemy.exc import DBAPIError, ProgrammingError
+
+from procurement.db import models as m
+from procurement.seed.load import WorkflowDataExists, load_dataset, table_counts
+
+pytestmark = pytest.mark.db
+
+
+def test_table_counts_match_manifest(db, generated):
+    with db.connect() as conn:
+        counts = table_counts(conn)
+    for table, value in counts.items():
+        assert value == generated.manifest["counts"][table], table
+
+
+def test_reload_is_idempotent(db, generated):
+    first = load_dataset(db, generated.dir, generated.dir.parent)
+    second = load_dataset(db, generated.dir, generated.dir.parent)
+    assert first == second
+    assert second["quotes"] == generated.manifest["counts"]["quotes"]
+
+
+def test_money_is_stored_exactly(db, generated):
+    cases = {c.case_id: c for c in generated.dataset.planted_cases}
+    with db.connect() as conn:
+        for case_id in ("C01", "C02"):
+            price = conn.execute(
+                select(m.Quote.unit_price_usd).where(m.Quote.quote_id == cases[case_id].quote_id)
+            ).scalar_one()
+            assert isinstance(price, Decimal)
+            assert price == Decimal(cases[case_id].expected["unit_price_usd"])
+
+
+def test_bid_data_sheet_override_is_linked(db):
+    with db.connect() as conn:
+        rows = conn.execute(
+            select(
+                m.Requirement.section,
+                m.Requirement.clause_no,
+                m.Requirement.params,
+                m.Requirement.overridden_by,
+            )
+            .where(m.Requirement.tender_id == "T03", m.Requirement.kind == "quote_validity_days")
+            .order_by(m.Requirement.requirement_id)
+        ).all()
+    itb, bds = rows
+    assert (itb.section, itb.clause_no, itb.params["days"]) == ("I", "18.1", 91)
+    assert (bds.section, bds.clause_no, bds.params["days"]) == ("II", "ITB 18.1", 120)
+    assert itb.overridden_by is not None and bds.overridden_by is None
+
+
+def test_full_text_search_finds_clauses(db):
+    with db.connect() as conn:
+        hits = (
+            conn.execute(
+                select(m.TenderChunk.clause_no).where(
+                    m.TenderChunk.tender_id == "T01",
+                    m.TenderChunk.tsv.op("@@")(func.plainto_tsquery("english", "shelf life remaining")),
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert "13.1" in hits
+
+
+# ------------------------------------------------------------------ approval guards
+
+
+def _new_bid_draft(conn, **overrides) -> int:
+    values = {"tender_id": "T01", "item_id": "T01-001", "content": {"matrix": []}, **overrides}
+    return conn.execute(insert(m.BidDraft).values(**values).returning(m.BidDraft.draft_id)).scalar_one()
+
+
+@pytest.mark.usefixtures("clean_workflow")
+def test_mcp_role_reads_data_and_stages_drafts(mcp_engine):
+    with mcp_engine.begin() as conn:
+        assert conn.execute(select(func.count()).select_from(m.Quote)).scalar_one() > 0
+        draft_id = _new_bid_draft(conn)
+        rfq_id = conn.execute(
+            insert(m.RfqDraft)
+            .values(
+                tender_id="T01",
+                item_id="T01-001",
+                supplier_id="S01",
+                requested_docs=["COA"],
+                subject="RFQ",
+                body="Please quote.",
+            )
+            .returning(m.RfqDraft.rfq_id)
+        ).scalar_one()
+        status = conn.execute(select(m.BidDraft.status).where(m.BidDraft.draft_id == draft_id)).scalar_one()
+    assert status == "pending_approval" and rfq_id
+
+
+@pytest.mark.usefixtures("clean_workflow")
+def test_mcp_role_cannot_stage_an_approved_draft(mcp_engine):
+    with pytest.raises(DBAPIError, match="pending_approval"), mcp_engine.begin() as conn:
+        _new_bid_draft(conn, status="approved")
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE bid_drafts SET status = 'approved'",
+        "INSERT INTO approvals (bid_draft_id, draft_version, decision, decided_by) "
+        "VALUES (1, 1, 'approved', 'x')",
+        "SELECT * FROM approvals",
+        "DELETE FROM quotes",
+        "UPDATE quotes SET price_basis = 'CF'",
+        "INSERT INTO agent_runs (tender_id, model) VALUES ('T01', 'x')",
+    ],
+)
+def test_mcp_role_cannot_approve_or_change_data(mcp_engine, statement):
+    with pytest.raises(ProgrammingError, match="permission denied"), mcp_engine.begin() as conn:
+        conn.execute(text(statement))
+
+
+@pytest.mark.usefixtures("clean_workflow")
+def test_approval_needs_a_matching_record_and_edits_return_to_pending(mcp_engine, api_engine):
+    with mcp_engine.begin() as conn:
+        draft_id = _new_bid_draft(conn)
+
+    # Approving without an approval record is refused
+    with pytest.raises(DBAPIError, match="needs an approval record"), api_engine.begin() as conn:
+        conn.execute(update(m.BidDraft).where(m.BidDraft.draft_id == draft_id).values(status="approved"))
+
+    # With a record for the current version it succeeds
+    with api_engine.begin() as conn:
+        conn.execute(
+            insert(m.Approval).values(
+                bid_draft_id=draft_id, draft_version=1, decision="approved", decided_by="reviewer-1"
+            )
+        )
+        conn.execute(update(m.BidDraft).where(m.BidDraft.draft_id == draft_id).values(status="approved"))
+        row = conn.execute(
+            select(m.BidDraft.status, m.BidDraft.version).where(m.BidDraft.draft_id == draft_id)
+        ).one()
+    assert (row.status, row.version) == ("approved", 1)
+
+    # Editing an approved draft bumps the version and returns it to pending
+    with api_engine.begin() as conn:
+        conn.execute(
+            update(m.BidDraft).where(m.BidDraft.draft_id == draft_id).values(content={"matrix": ["edited"]})
+        )
+        row = conn.execute(
+            select(m.BidDraft.status, m.BidDraft.version).where(m.BidDraft.draft_id == draft_id)
+        ).one()
+    assert (row.status, row.version) == ("pending_approval", 2)
+
+    # The old approval cannot be reused, and a stale-version approval is refused
+    with pytest.raises(DBAPIError, match="needs an approval record"), api_engine.begin() as conn:
+        conn.execute(update(m.BidDraft).where(m.BidDraft.draft_id == draft_id).values(status="approved"))
+    with pytest.raises(DBAPIError, match="current version"), api_engine.begin() as conn:
+        conn.execute(
+            insert(m.Approval).values(
+                bid_draft_id=draft_id, draft_version=1, decision="approved", decided_by="reviewer-1"
+            )
+        )
+
+
+@pytest.mark.usefixtures("clean_workflow")
+def test_loader_refuses_to_replace_data_under_drafts(db, mcp_engine, generated):
+    with mcp_engine.begin() as conn:
+        _new_bid_draft(conn)
+    with pytest.raises(WorkflowDataExists):
+        load_dataset(db, generated.dir, generated.dir.parent)
