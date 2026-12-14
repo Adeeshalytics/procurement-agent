@@ -13,7 +13,8 @@ The full plan is in [docs/plan.md](docs/plan.md) and design decisions are in
 | 1. Foundation: repo, schema, Docker Compose, data generator | Done |
 | 2. Parsing and search | Done |
 | 3. Compliance rules, price and supplier selection | Done |
-| 4–10 | Not started |
+| 4. MCP server | Done |
+| 5–10 | Not started |
 
 ## Setup
 
@@ -43,6 +44,14 @@ scores only; `procurement search T07 "bid validity period"` searches one tender'
 quote's result, the clauses behind it, the documents an RFQ should ask for, and the selected
 supplier with the C&F total and the commission shown separately.
 
+**MCP server.** `docker compose up -d mcp` serves the ten tools over Streamable HTTP at
+`http://127.0.0.1:8001/mcp` (localhost only), as the restricted `pa_mcp` database role. For a
+local stdio client, run `procurement mcp --stdio` from `backend/`. The tools read tenders, items,
+requirements, clauses, suppliers and quotes, run the compliance rules and price a quote. Two
+tools stage drafts: `stage_supplier_rfq` and `save_bid_draft`. Both build their content in code
+and insert it as `pending_approval`. No tool can approve or send anything, and the database role
+could not do so either. `search_tender_text` needs `GEMINI_API_KEY` to embed the query.
+
 ## Tests
 
 ```
@@ -68,6 +77,7 @@ backend/
     parsing/           PDF reading, clause and schedule parsers, model extraction, report
     search.py          clause embeddings and hybrid search
     rules/             compliance checks, bid price and supplier selection (no model)
+    mcp_server/        MCP tools (SDK v2), draft templates, server entry points
     seed/              loads ground truth or parsed data into PostgreSQL
     cli.py             `procurement generate | migrate | load | seed`
   migrations/          Alembic

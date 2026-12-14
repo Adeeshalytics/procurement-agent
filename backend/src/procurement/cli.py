@@ -189,6 +189,13 @@ def cmd_check(args) -> int:
     return 0
 
 
+def cmd_mcp(args) -> int:
+    from procurement.mcp_server.server import run
+
+    run("stdio" if args.stdio else "http", host=args.host, port=args.port)
+    return 0
+
+
 def cmd_seed(args) -> int:
     cmd_migrate(args)
     args.out = None
@@ -247,6 +254,11 @@ def main(argv: list[str] | None = None) -> int:
     ck.add_argument("--item", help="one item id, e.g. T01-005")
     ck.add_argument("--dir", help="read a dataset directory instead of the database")
 
+    mc = sub.add_parser("mcp", help="run the MCP server (Streamable HTTP at /mcp, or stdio)")
+    mc.add_argument("--stdio", action="store_true")
+    mc.add_argument("--host", default="127.0.0.1")
+    mc.add_argument("--port", type=int, default=8001)
+
     s = sub.add_parser("seed", help="migrate, generate, parse, load and embed in one step")
     s.add_argument("--seed", type=int, default=42)
     s.add_argument("--source", choices=("parsed", "truth"), default="parsed")
@@ -261,6 +273,7 @@ def main(argv: list[str] | None = None) -> int:
         "index": cmd_index,
         "search": cmd_search,
         "check": cmd_check,
+        "mcp": cmd_mcp,
     }
     if args.command in handlers:
         result = handlers[args.command](args)

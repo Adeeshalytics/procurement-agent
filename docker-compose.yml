@@ -43,5 +43,25 @@ services:
     entrypoint: ["procurement", "seed"]
     command: ["--seed", "42"]
 
+  # MCP server (Streamable HTTP at http://127.0.0.1:8001/mcp), as the restricted pa_mcp role.
+  # Run `docker compose run --rm seed` first. Without GEMINI_API_KEY, search_tender_text is off.
+  mcp:
+    build: ./backend
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-procurement}
+      MCP_DB_PASSWORD: ${MCP_DB_PASSWORD:?Set MCP_DB_PASSWORD in .env}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      LLM_CACHE_DIR: /app/.cache/llm
+    volumes:
+      - ./.cache:/app/.cache
+    ports:
+      - "127.0.0.1:8001:8001"
+    entrypoint: ["procurement", "mcp", "--host", "0.0.0.0", "--port", "8001"]
+
 volumes:
   pgdata:
