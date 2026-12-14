@@ -97,10 +97,44 @@ def test_quotes_cluster_on_focus_items(generated):
 
 
 def test_every_quote_has_one_expectation_and_items_have_at_most_one_compliant_quote(generated):
+    """Only the supplier-selection plants (L01, L02, decision 50) have two compliant quotes."""
     exp = generated.dataset.quote_expectations
     assert sorted(e.quote_id for e in exp) == sorted(q.quote_id for q in generated.dataset.quotes)
+    selection_items = {
+        c.item_id for c in generated.dataset.planted_cases if c.case_type == "supplier_selection"
+    }
+    assert len(selection_items) == 2
     compliant = Counter(e.item_id for e in exp if e.expected_compliant)
-    assert all(n == 1 for n in compliant.values())
+    assert all(n == 1 for item, n in compliant.items() if item not in selection_items)
+    assert all(compliant[item] == 2 for item in selection_items)
+
+
+def test_supplier_selection_plants(generated):
+    items, tenders, quotes, cases = _index(generated.dataset)
+    cent = Decimal("0.01")
+    for cid in ("L01", "L02"):
+        c = cases[cid]
+        pair = [quotes[q] for q in c.expected["compliant_quote_ids"]]
+        assert c.quote_id in c.expected["compliant_quote_ids"] and len(pair) == 2
+        assert pair[0].supplier_id != pair[1].supplier_id
+        assert pair[0].manufacturer_id != pair[1].manufacturer_id
+        qty = items[c.item_id].quantity_kg
+        totals = {q.quote_id: (q.unit_price_usd * qty).quantize(cent, rounding=ROUND_HALF_UP) for q in pair}
+        assert {k: str(v) for k, v in totals.items()} == c.expected["supplier_totals_usd"]
+        for q in pair:  # the rival is a genuinely compliant quote too
+            t = tenders[c.tender_id]
+            assert q.price_basis == "CF"
+            assert (q.valid_until - t.closing_date).days >= t.quote_validity_days
+            assert 3 * _remaining(q) >= 2 * q.total_shelf_life_months
+            assert _remaining(q) >= items[c.item_id].min_shelf_life_years * 12
+            assert not (items[c.item_id].transport_mode == "air_only" and q.transport_mode == "sea")
+    l01 = cases["L01"].expected
+    low = min(l01["supplier_totals_usd"], key=lambda k: Decimal(l01["supplier_totals_usd"][k]))
+    assert l01["result"] == "selected" and l01["selected_quote_id"] == low
+    assert len(set(l01["supplier_totals_usd"].values())) == 2
+    l02 = cases["L02"].expected
+    assert l02["result"] == "needs_review" and l02["selected_quote_id"] is None
+    assert len(set(l02["supplier_totals_usd"].values())) == 1
 
 
 def test_requirements_record_clause_precedence(generated):

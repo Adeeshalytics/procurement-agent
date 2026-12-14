@@ -12,7 +12,8 @@ The full plan is in [docs/plan.md](docs/plan.md) and design decisions are in
 | --- | --- |
 | 1. Foundation: repo, schema, Docker Compose, data generator | Done |
 | 2. Parsing and search | Done |
-| 3–10 | Not started |
+| 3. Compliance rules, price and supplier selection | Done |
+| 4–10 | Not started |
 
 ## Setup
 
@@ -37,7 +38,10 @@ Prerequisites: Docker with Compose, and [uv](https://docs.astral.sh/uv/) for loc
    loads the ground truth instead. Use `--seed 7` for another dataset.
 
 Other commands (from `backend/`, with `uv run`): `procurement parse --seed 42` parses and
-scores only; `procurement search T07 "bid validity period"` searches one tender's clauses.
+scores only; `procurement search T07 "bid validity period"` searches one tender's clauses;
+`procurement check T10` runs the compliance rules on a tender's quoted items and shows each
+quote's result, the clauses behind it, the documents an RFQ should ask for, and the selected
+supplier with the C&F total and the commission shown separately.
 
 ## Tests
 
@@ -63,6 +67,7 @@ backend/
     llm/               model interface, Gemini client, fake model, cache, pacing
     parsing/           PDF reading, clause and schedule parsers, model extraction, report
     search.py          clause embeddings and hybrid search
+    rules/             compliance checks, bid price and supplier selection (no model)
     seed/              loads ground truth or parsed data into PostgreSQL
     cli.py             `procurement generate | migrate | load | seed`
   migrations/          Alembic

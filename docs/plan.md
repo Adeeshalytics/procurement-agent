@@ -158,7 +158,7 @@ The current protocol is stateless. Pass identifiers such as `tender_id` in each 
 | Shelf life | Remaining = total shelf life − age at shipment − transit. Require remaining ≥ 2/3 of total and remaining ≥ the item's 3 or 4 years |
 | Price basis | C&F only; reject FOB and EXW |
 | Transport | Reject sea quotes for Air Only items |
-| All items | Manufacturer's authorization form, GMP certificate with product list, certificate of analysis |
+| All items | Manufacturer's authorization form, GMP certificate whose product list names the material, certificate of analysis. Missing at bid stage fails the quote; an RFQ is also flagged. A certificate expired by the closing date counts as missing |
 | APIs | Drug Master File, plus a certificate of suitability for European origin (EU countries, the UK and Switzerland); due at award |
 | Documents due at award or shipment | A document due later, or the written commitment for it, that is missing at bid stage does not fail the quote: the result is pass with the gap recorded, and an RFQ is staged |
 | Supplier selection | Among an item's compliant quotes, choose the lowest supplier C&F total (unit price × quantity), excluding our commission. A tie goes to a person as needs review |

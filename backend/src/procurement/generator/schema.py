@@ -179,7 +179,7 @@ class QuoteExpectation(Record):
 
     quote_id: str
     item_id: str
-    role: Literal["planted", "distractor"]
+    role: Literal["planted", "alternative", "distractor"]  # alternative: a second compliant quote
     defects: list[str]  # empty means compliant
     gaps: list[str] = []  # later-stage documents missing at bid; still compliant (decision 29, 31)
     expected_compliant: bool

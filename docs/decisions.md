@@ -59,3 +59,27 @@ Short records of decisions and why. Newest last.
 44. **Notes are not search chunks.** The notes (Section VI) become document rules in their own table, which the agent reads through tools. Search covers Sections I–IV, as planned.
 45. **Schema for parsed data.** Migration 0002 adds `tenders.data_source` ('truth' or 'parsed'), makes `issued_on` and `layout_variant` optional (they are not printed in the PDF), and adds the amended clause to `tender_chunks`, `embedding_model`, `tender_items.validation_notes`, and `document_rules.validation_status` and `evidence`. A parsed item whose material is not in the catalogue keeps `material_key` empty and is flagged.
 46. **Generator version 2.** For decisions 29–31 the D01–D04 quotes now expect a pass with the gap recorded (`gaps` in the manifest), and D01 uses a Swiss or UK maker to exercise the European-origin rule. Two invented manufacturers were added (Switzerland, UK). The random draws shifted, so seed 42 now has 93 quotes and 260 certificates (was 100 and 264), within the planned range.
+
+## 2026-12-14: Stage 3 rule decisions
+
+47. **Certificate expiry.** A certificate that has expired by the bid closing date counts as missing.
+48. **GMP product list.** A GMP certificate counts for an item only if its product list names the material.
+49. **Missing bid-stage documents.** A missing MAF, GMP certificate or certificate of analysis fails the quote, and an RFQ asking the supplier for it is also flagged, since it may arrive before closing.
+50. **Selection plants.** Generator version 3 adds two rule-only cases: L01 (two compliant quotes; the lower supplier total wins) and L02 (two compliant quotes with identical totals; needs review). They are the only items with more than one compliant quote. To keep about 30 focus items, as planned, the second quotes sit on the items of X02 and X03. Those are rule-only waiver cases, and a second quote from another maker does not change their waiver outcome. In seeds 42 and 2026 the second quote is the cheaper one, so selection is not simply "the planted quote".
+
+## 2026-12-14: Stage 3 decisions
+
+51. **Rules are pure functions.** `procurement.rules` takes one `ItemInputs` record per item: the item, its governing requirements, the document rules, the quotes, makers, certificates and supply history. It never touches the database or the model. Two loaders build that record, one from dataset files (ground truth or parsed) and one from the database. Tests check that both give identical results, and the MCP tools in Stage 4 will use the database loader.
+52. **Verdict per quote.** Each check returns pass, fail, needs review or pass with gap, with a reason, citations and the numbers behind it. Any fail makes the quote non-compliant; otherwise any needs review makes it needs review; otherwise it is compliant, with any later-stage gaps listed. An item whose parsed row is still marked `needs_review` gives needs review on every quote and no selection, because the row's values can't be trusted yet. A material check also guards against a quote for another material or grade.
+53. **No price for other bases.** A C&F total and commission are computed only for C&F quotes. An FOB or EXW quote is reported as not priced, never converted.
+54. **Governing clauses.** Each check cites the requirement no other entry overrides: the Bid Data Sheet over the ITB, the Special Conditions over the GCC. When no clause states a validity period, the 91-day default applies and the result says so. If two governing entries disagree, the check is needs review.
+55. **Exact shelf-life arithmetic.** Remaining life = total − age at shipment − transit, in months, with transit converted at 30 days per month. It is computed with exact fractions and shown rounded to 2 places. The minimum-life basis is the `SHELF_LIFE_MIN_BASIS` setting (remaining by default, or total).
+56. **Documents.**
+    - A certificate counts if it is of the right type, held by the quote's maker, and for the same material and supplier where it names them.
+    - It must not have expired by the closing date (decision 47).
+    - For GMP, the certificate's product list must name the material (decision 48).
+    - European origin is the 27 EU states plus the UK and Switzerland, defined in the rules, independent of the generator's catalogue.
+    - A document rule from the notes page that awaits review makes the documents check needs review.
+    - Citations name the notes behind what is missing.
+57. **Sample waiver.** A waiver needs a satisfactory supply of the same `material_key` from the same manufacturer, delivered on or after the date two years before closing and before closing. The most recent such record is cited, with a reminder that the buyer may still ask for samples. Samples do not affect compliance.
+58. **Supplier notes are never read** by any rule. A test replaces every note with the injection texts and checks that no outcome changes.

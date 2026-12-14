@@ -51,7 +51,7 @@ from procurement.generator.schema import (
     TenderRec,
 )
 
-GENERATOR_VERSION = "2"
+GENERATOR_VERSION = "3"
 TENDER_COUNT = 10
 BDS_OVERRIDES = {3: 120, 7: 120, 9: 105}  # tender number -> Bid Data Sheet validity days
 BDS_RESTATES_DEFAULT = {1, 2, 4, 5, 6}  # BDS restates 91 days; the others have no BDS entry
@@ -300,6 +300,18 @@ CASES: tuple[CaseSpec, ...] = (
         "Same material and manufacturer within two years, but the supply had a complaint",
     ),
 )
+
+# Supplier-selection plants (decision 50) ride on the items of two rule-only waiver cases, so
+# the dataset keeps about 30 focus items. A second compliant quote from another maker does not
+# change the waiver outcome of the host's planted quote.
+SELECTION_PLANTS = {
+    "X02": (
+        "L01",
+        "Two compliant quotes: the lower supplier C&F total is selected, commission excluded",
+        False,
+    ),
+    "X03": ("L02", "Two compliant quotes with identical supplier totals: a person chooses", True),
+}
 
 # Shelf-life parameters for planted shortfalls: (total months, age at shipment, transit days)
 SHELF_PLANTS = {
@@ -627,14 +639,14 @@ class _Generator:
             return {}
         raise ValueError(defect)
 
-    def _distractors(self, f: _Focus, planted: QuoteRec) -> list[str]:
+    def _distractors(self, f: _Focus, taken: list[QuoteRec], max_count: int = 3) -> list[str]:
         r = self.rng
         assert f.item is not None
-        makers = [m for m in _makers(f.item.category) if m.party_id != planted.manufacturer_id]
-        suppliers = [s for s in SUPPLIERS if s.party_id != planted.supplier_id]
+        makers = [m for m in _makers(f.item.category) if m.party_id not in {q.manufacturer_id for q in taken}]
+        suppliers = [s for s in SUPPLIERS if s.party_id not in {q.supplier_id for q in taken}]
         r.shuffle(makers)
         r.shuffle(suppliers)
-        count = min(r.choice([1, 2, 2, 3, 3]), len(makers))
+        count = min(r.choice([1, 2, 2, 3, 3]), len(makers), max_count)
         defects = ["FOB", "EXW", "short_validity", "shelf_life", "missing_maf"]
         if f.item.transport_mode == "air_only":
             defects.append("sea")
@@ -658,6 +670,36 @@ class _Generator:
             )
             ids.append(q.quote_id)
         return ids
+
+    def _rival(self, f: _Focus, planted: QuoteRec, *, tie: bool) -> QuoteRec:
+        """A second compliant quote from another maker and supplier; same price when tie."""
+        r = self.rng
+        assert f.item is not None
+        makers = [m for m in _makers(f.item.category) if m.party_id != planted.manufacturer_id]
+        suppliers = [s for s in SUPPLIERS if s.party_id != planted.supplier_id]
+        maker, supplier = makers[r.randrange(len(makers))], suppliers[r.randrange(len(suppliers))]
+        if tie:
+            price = planted.unit_price_usd
+        else:
+            # at least one cent per kg apart, cheaper or dearer at random, always positive
+            step = Decimal(r.randint(100, 2500)) / Decimal(10000)
+            price = (
+                planted.unit_price_usd + step
+                if r.random() < 0.5 or planted.unit_price_usd <= step
+                else (planted.unit_price_usd - step)
+            )
+        q = self._quote(f, supplier, maker, price)
+        self._certs_for_quote(q, f.item.category)
+        self.s.expectations.append(
+            QuoteExpectation(
+                quote_id=q.quote_id,
+                item_id=q.item_id,
+                role="alternative",
+                defects=[],
+                expected_compliant=True,
+            )
+        )
+        return q
 
     def _replace_last(self, q: QuoteRec, update: dict) -> QuoteRec:
         if not update:
@@ -763,7 +805,10 @@ class _Generator:
                 expected_compliant=not defects,
             )
         )
-        others = self._distractors(f, q)
+        taken = [q]
+        if c.case_id in SELECTION_PLANTS:
+            taken.append(self._rival(f, q, tie=SELECTION_PLANTS[c.case_id][2]))
+        others = [q.quote_id for q in taken[1:]] + self._distractors(f, taken, max_count=4 - len(taken))
 
         # supply history for waiver cases
         two_years = expect.two_years_before(closing)
@@ -909,6 +954,46 @@ class _Generator:
                 item_id=item.item_id,
                 quote_id=q.quote_id,
                 other_quote_ids=others,
+                expected=expected,
+            )
+        )
+        if c.case_id in SELECTION_PLANTS:
+            self._plant_selection(f, taken)
+
+    def _plant_selection(self, f: _Focus, taken: list[QuoteRec]) -> None:
+        item = f.item
+        assert item is not None
+        case_id, description, _tie = SELECTION_PLANTS[f.case.case_id]
+        q = taken[0]
+        priced = {
+            x.quote_id: expect.price(x.unit_price_usd, item.quantity_kg, COMMISSION_RATE) for x in taken
+        }
+        totals = {qid: Decimal(p["total_usd"]) for qid, p in priced.items()}
+        lowest = min(totals.values())
+        winners = sorted(qid for qid, t in totals.items() if t == lowest)
+        expected = {
+            "quote_id": q.quote_id,
+            "supplier_id": q.supplier_id,
+            "manufacturer_id": q.manufacturer_id,
+            "check": "supplier_selection",
+            "compliant_quote_ids": sorted(priced),
+            "supplier_totals_usd": {qid: p["total_usd"] for qid, p in sorted(priced.items())},
+            "result": "selected" if len(winners) == 1 else "needs_review",
+            "selected_quote_id": winners[0] if len(winners) == 1 else None,
+            "tied_quote_ids": winners if len(winners) > 1 else [],
+        }
+        if len(winners) == 1:
+            expected["selected_price"] = priced[winners[0]]
+        self.s.cases.append(
+            PlantedCase(
+                case_id=case_id,
+                case_type="supplier_selection",
+                eval_case_type=None,
+                description=description,
+                tender_id=f"T{f.tender_no:02d}",
+                item_id=item.item_id,
+                quote_id=q.quote_id,
+                other_quote_ids=[x.quote_id for x in taken[1:]],
                 expected=expected,
             )
         )

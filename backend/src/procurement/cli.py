@@ -132,6 +132,63 @@ def cmd_search(args) -> int:
     return 0
 
 
+def _print_item(a) -> None:
+    print(
+        f"\n{a.item_id}  item {a.item_no}: {a.material_name} ({a.pharmacopoeia_grade})"
+        + ("  [row awaits review]" if a.item_validation_status == "needs_review" else "")
+    )
+    for q in a.quotes:
+        price = f"{q.price.total_usd} USD" if q.price else "not priced"
+        print(
+            f"  {q.quote_id}  {q.supplier_id}/{q.manufacturer_id}  {q.verdict:<13}  {price:>14}  {q.reason}"
+        )
+        for c in q.checks:
+            if c.result != "pass":
+                cites = ", ".join(
+                    f"{x.section} {x.clause_no}" + (f" p.{x.page}" if x.page else "") for x in c.citations
+                )
+                print(f"      {c.check}: {c.result} - {c.reason}  [{cites}]")
+        if q.rfq_documents:
+            print(f"      RFQ needed for: {', '.join(q.rfq_documents)}")
+        print(f"      samples: {'waived' if q.samples.waived else 'required'} - {q.samples.reason}")
+    sel = a.selection
+    line = f"  selection: {sel.result} - {sel.reason}"
+    if sel.price:
+        line += (
+            f"\n    {sel.selected_quote_id}: {sel.price.unit_price_usd} x {sel.price.quantity_kg} kg = "
+            f"{sel.price.total_usd} USD C&F; commission {sel.price.commission_rate:%} = "
+            f"{sel.price.commission_usd} USD (separate)"
+        )
+    print(line)
+
+
+def cmd_check(args) -> int:
+    from procurement.rules import assess_item, config_from_settings
+    from procurement.rules.loaders import dataset_inputs, db_inputs, quoted_item_ids
+
+    cfg = config_from_settings(get_settings())
+    if args.dir:
+        inputs = [
+            i
+            for k, i in sorted(dataset_inputs(Path(args.dir), args.tender).items())
+            if not args.item or k == args.item
+        ]
+    else:
+        engine = owner_engine(get_settings())
+        try:
+            with engine.connect() as conn:
+                ids = [args.item] if args.item else quoted_item_ids(conn, args.tender)
+                inputs = [db_inputs(conn, i) for i in ids]
+        finally:
+            engine.dispose()
+    if not inputs:
+        print("No quoted items found.")
+        return 1
+    for i in inputs:
+        _print_item(assess_item(i, cfg))
+    return 0
+
+
 def cmd_seed(args) -> int:
     cmd_migrate(args)
     args.out = None
@@ -185,6 +242,11 @@ def main(argv: list[str] | None = None) -> int:
     sr.add_argument("query")
     sr.add_argument("-k", type=int, default=5)
 
+    ck = sub.add_parser("check", help="run the compliance rules on a tender's quoted items")
+    ck.add_argument("tender")
+    ck.add_argument("--item", help="one item id, e.g. T01-005")
+    ck.add_argument("--dir", help="read a dataset directory instead of the database")
+
     s = sub.add_parser("seed", help="migrate, generate, parse, load and embed in one step")
     s.add_argument("--seed", type=int, default=42)
     s.add_argument("--source", choices=("parsed", "truth"), default="parsed")
@@ -198,12 +260,13 @@ def main(argv: list[str] | None = None) -> int:
         "load": cmd_load,
         "index": cmd_index,
         "search": cmd_search,
+        "check": cmd_check,
     }
     if args.command in handlers:
         result = handlers[args.command](args)
         if args.command == "parse":
             return 0 if result["summary"]["passed"] else 1
-        return 0
+        return result if args.command == "check" else 0
     return cmd_seed(args)
 
 
