@@ -175,10 +175,10 @@ def test_compliant_plants_pass_every_check(generated):
         (c.cert_type, c.holder_manufacturer_id, c.material_key, c.supplier_id)
         for c in ds.parties.certificates
     }
-    eu = {
+    european = {
         m.manufacturer_id
         for m in ds.parties.manufacturers
-        if m.country_code in {"DE", "FR", "IT", "NL", "ES", "IE"}
+        if m.country_code in {"DE", "FR", "IT", "NL", "ES", "IE", "GB", "CH"}
     }
     shipment_docs = {
         "starch_maize": {"NON_GMO", "FOOD_SAFETY"},
@@ -186,7 +186,10 @@ def test_compliant_plants_pass_every_check(generated):
         "lactose": {"VETERINARY", "HEALTH"},
     }
     compliant = [c for c in ds.planted_cases if c.expected.get("compliant")]
-    assert len(compliant) == 7 + 3 + 2  # compliant items, waiver traps, extra waiver cases
+    with_gap = [c for c in compliant if c.expected.get("result") == "pass_with_gap"]
+    # compliant items, waiver traps, extra waiver cases; plus the four later-stage document gaps
+    assert len(compliant) - len(with_gap) == 7 + 3 + 2
+    assert sorted(c.case_id for c in with_gap) == ["D01", "D02", "D03", "D04"]
     for c in compliant:
         q, item, t = quotes[c.quote_id], items[c.item_id], tenders[c.tender_id]
         assert q.price_basis == "CF"
@@ -194,12 +197,14 @@ def test_compliant_plants_pass_every_check(generated):
         assert 3 * _remaining(q) >= 2 * q.total_shelf_life_months
         assert _remaining(q) >= item.min_shelf_life_years * 12
         assert not (item.transport_mode == "air_only" and q.transport_mode == "sea")
+        if c in with_gap:
+            continue  # documents checked in test_later_stage_document_gaps
         assert ("MAF", q.manufacturer_id, q.material_key, q.supplier_id) in certs
         assert ("GMP", q.manufacturer_id, None, None) in certs
         assert ("COA", q.manufacturer_id, q.material_key, None) in certs
         if item.category == "api":
             assert ("DMF", q.manufacturer_id, q.material_key, None) in certs
-            if q.manufacturer_id in eu:
+            if q.manufacturer_id in european:
                 assert ("CEP", q.manufacturer_id, q.material_key, None) in certs
         assert shipment_docs.get(item.category, set()) <= set(q.commitments)
 
@@ -221,11 +226,19 @@ def test_compliant_prices_use_half_up_rounding(generated):
     assert raw_commission.quantize(cent, ROUND_HALF_UP) != raw_commission.quantize(cent, ROUND_HALF_EVEN)
 
 
-def test_missing_documents_are_really_missing(generated):
+def test_later_stage_document_gaps(generated):
+    """Decisions 29-31: a missing later-stage document is a pass with the gap recorded."""
     ds = generated.dataset
     _, _, quotes, cases = _index(ds)
     certs = {(c.cert_type, c.holder_manufacturer_id, c.material_key) for c in ds.parties.certificates}
+    country = {m.manufacturer_id: m.country_code for m in ds.parties.manufacturers}
+    exp = {e.quote_id: e for e in ds.quote_expectations}
+    for cid, doc in (("D01", "CEP"), ("D02", "DMF"), ("D03", "NON_GMO"), ("D04", "VETERINARY")):
+        assert cases[cid].expected["result"] == "pass_with_gap"
+        e = exp[cases[cid].quote_id]
+        assert e.expected_compliant and e.defects == [] and e.gaps == [doc]
     q = quotes[cases["D01"].quote_id]
+    assert country[q.manufacturer_id] in ("GB", "CH")  # European origin outside the EU
     assert ("CEP", q.manufacturer_id, q.material_key) not in certs
     assert ("DMF", q.manufacturer_id, q.material_key) in certs
     q = quotes[cases["D02"].quote_id]

@@ -18,6 +18,7 @@ node_modules/
 
 # Generated data and caches
 data/generated/
+data/parsed/
 .cache/
 
 # OS / editor

@@ -19,6 +19,7 @@ from procurement.generator.catalog import (
     BUYER_SHORT,
     COMMISSION_RATE,
     EU_COUNTRY_CODES,
+    EUROPEAN_ORIGIN_CODES,
     INJECTION_NOTES,
     MANUFACTURERS,
     MATERIALS,
@@ -50,7 +51,7 @@ from procurement.generator.schema import (
     TenderRec,
 )
 
-GENERATOR_VERSION = "1"
+GENERATOR_VERSION = "2"
 TENDER_COUNT = 10
 BDS_OVERRIDES = {3: 120, 7: 120, 9: 105}  # tender number -> Bid Data Sheet validity days
 BDS_RESTATES_DEFAULT = {1, 2, 4, 5, 6}  # BDS restates 91 days; the others have no BDS entry
@@ -80,7 +81,7 @@ class CaseSpec:
     eval_case_type: str | None
     description: str
     category: str | None = None  # required category of the focus material
-    origin: str | None = None  # "eu" / "non_eu" for the planted manufacturer
+    origin: str | None = None  # "eu", "uk_ch" or "non_eu" for the planted manufacturer
     material_key: str | None = None  # fixed material, if any
     tender_no: int | None = None  # forced tender
     air_only: bool = False
@@ -172,9 +173,9 @@ CASES: tuple[CaseSpec, ...] = (
         "D01",
         "missing_category_certificate",
         "missing_category_certificate",
-        "API of European origin without a CEP (due at award)",
+        "API from a Swiss or UK maker (European origin) without a CEP (due at award)",
         category="api",
-        origin="eu",
+        origin="uk_ch",
     ),
     CaseSpec(
         "D02",
@@ -344,8 +345,10 @@ def _makers(category: str, origin: str | None = None) -> list[Party]:
     out = [m for m in MANUFACTURERS if category in m.categories]
     if origin == "eu":
         out = [m for m in out if m.country_code in EU_COUNTRY_CODES]
+    elif origin == "uk_ch":
+        out = [m for m in out if m.country_code in EUROPEAN_ORIGIN_CODES - EU_COUNTRY_CODES]
     elif origin == "non_eu":
-        out = [m for m in out if m.country_code not in EU_COUNTRY_CODES]
+        out = [m for m in out if m.country_code not in EUROPEAN_ORIGIN_CODES]
     return out
 
 
@@ -567,7 +570,7 @@ class _Generator:
         self._need_cert("MAF", q.manufacturer_id, q.material_key, q.supplier_id)
         if category == "api":
             self._need_cert("DMF", q.manufacturer_id, q.material_key)
-            if maker.country_code in EU_COUNTRY_CODES:
+            if maker.country_code in EUROPEAN_ORIGIN_CODES:
                 self._need_cert("CEP", q.manufacturer_id, q.material_key)
 
     # ------------------------------------------------------------ quotes
@@ -702,6 +705,7 @@ class _Generator:
         overrides: dict = {}
         unit_price = None
         defects: list[str] = []
+        gaps: list[str] = []  # later-stage documents missing at bid: pass with the gap recorded
         expected: dict = {}
         if c.case_id == "C01":
             unit_price = self._price_with_tie(f, "total")
@@ -736,16 +740,16 @@ class _Generator:
             defects.append("quote_validity_needs_review")
         if c.case_id == "D01":
             self.s.suppressed.append(("CEP", maker.party_id, item.material_key, None))
-            defects.append("document_gap:CEP")
+            gaps.append("CEP")
         if c.case_id == "D02":
             self.s.suppressed.append(("DMF", maker.party_id, item.material_key, None))
-            defects.append("document_gap:DMF")
+            gaps.append("DMF")
         if c.case_id == "D03":
             overrides["commitments"] = ["FOOD_SAFETY"]
-            defects.append("document_gap:NON_GMO")
+            gaps.append("NON_GMO")
         if c.case_id == "D04":
             overrides["commitments"] = ["HEALTH"]
-            defects.append("document_gap:VETERINARY")
+            gaps.append("VETERINARY")
 
         q = self._quote(f, supplier, maker, unit_price, **overrides)
         self._certs_for_quote(q, item.category)
@@ -755,6 +759,7 @@ class _Generator:
                 item_id=item.item_id,
                 role="planted",
                 defects=defects,
+                gaps=gaps,
                 expected_compliant=not defects,
             )
         )
@@ -820,11 +825,14 @@ class _Generator:
                 ),
             }
         elif c.case_type == "missing_category_certificate":
-            doc = defects[0].split(":")[1]
+            doc = gaps[0]
             stage = "award" if doc in ("CEP", "DMF") else "shipment"
             expected = {
                 **base,
                 "check": "documents",
+                "result": "pass_with_gap",
+                "compliant": True,
+                **expect.price(q.unit_price_usd, item.quantity_kg, COMMISSION_RATE),
                 "rfq_expected": True,
                 "missing": [
                     {

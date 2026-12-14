@@ -33,8 +33,18 @@ class Settings(BaseSettings):
     api_db_user: str = "pa_api"
     api_db_password: SecretStr = SecretStr("")
 
-    # LLM (used from Stage 2 on)
+    # LLM (used from Stage 2 on). Free tier: keep request rates low.
     gemini_api_key: SecretStr = SecretStr("")
+    llm_provider: Literal["gemini", "fake"] = "gemini"
+    llm_model: str = "gemini-3.5-flash-lite"
+    embedding_model: str = "gemini-embedding-2"
+    embedding_dims: int = 768
+    llm_requests_per_minute: int = 10
+    llm_max_retries: int = 4
+    llm_cache_enabled: bool = True
+    llm_cache_dir: Path = REPO_ROOT / ".cache" / "llm"
+    # Minimum cosine similarity for a search result (calibrated on probe queries in Stage 2)
+    search_min_similarity: float = 0.65
 
     # Business settings
     agent_commission_rate: Decimal = Decimal("0.03")

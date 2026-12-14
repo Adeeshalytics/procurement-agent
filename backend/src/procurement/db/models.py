@@ -139,17 +139,20 @@ class Tender(Base):
     __tablename__ = "tenders"
     __table_args__ = (
         CheckConstraint(_in("status", ("open", "closed", "awarded")), name="ck_tenders_status"),
+        CheckConstraint(_in("data_source", ("truth", "parsed")), name="ck_tenders_data_source"),
     )
 
     tender_id: Mapped[str] = mapped_column(Text, primary_key=True)
     reference: Mapped[str] = mapped_column(Text, unique=True)
     title: Mapped[str] = mapped_column(Text)
     buyer_name: Mapped[str] = mapped_column(Text)
-    issued_on: Mapped[date] = mapped_column(Date)
+    issued_on: Mapped[date | None] = mapped_column(Date)  # not printed in the PDF
     closing_date: Mapped[date] = mapped_column(Date)
     # Date printed on the Section V bid form; may be misprinted
     form_validity_date: Mapped[date] = mapped_column(Date)
-    layout_variant: Mapped[str] = mapped_column(Text)
+    layout_variant: Mapped[str | None] = mapped_column(Text)  # known only from ground truth
+    # "truth": loaded from generator ground truth; "parsed": read from the PDF by Stage 2
+    data_source: Mapped[str] = mapped_column(Text, server_default="truth")
     status: Mapped[str] = mapped_column(Text, server_default="open")
     pdf_path: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -178,11 +181,15 @@ class TenderChunk(Base):
     heading: Mapped[str] = mapped_column(Text)
     text: Mapped[str] = mapped_column(Text)
     page: Mapped[int] = mapped_column(Integer)
+    # Bid Data Sheet / Special Conditions entries: the clause they amend
+    amends_section: Mapped[str | None] = mapped_column(Text)
+    amends_clause_no: Mapped[str | None] = mapped_column(Text)
     tsv: Mapped[Any] = mapped_column(
         TSVECTOR,
         Computed("to_tsvector('english', heading || ' ' || text)", persisted=True),
     )
     embedding: Mapped[Any | None] = mapped_column(Vector(EMBEDDING_DIM))
+    embedding_model: Mapped[str | None] = mapped_column(Text)
 
 
 class TenderItem(Base):
@@ -213,6 +220,8 @@ class TenderItem(Base):
     min_shelf_life_years: Mapped[int] = mapped_column(SmallInteger)
     sample_qty_g: Mapped[int] = mapped_column(Integer)
     validation_status: Mapped[str] = mapped_column(Text, server_default="valid")
+    # Why a parsed row needs review (empty when valid)
+    validation_notes: Mapped[list[str]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
 
 
 class Requirement(Base):
@@ -241,6 +250,9 @@ class DocumentRule(Base):
         CheckConstraint(_in("category", ("all", *CATEGORIES)), name="ck_doc_rules_category"),
         CheckConstraint(_in("document_type", DOC_TYPES), name="ck_doc_rules_type"),
         CheckConstraint(_in("due_stage", DUE_STAGES), name="ck_doc_rules_due_stage"),
+        CheckConstraint(
+            _in("validation_status", ("valid", "needs_review")), name="ck_doc_rules_validation_status"
+        ),
     )
 
     rule_id: Mapped[str] = mapped_column(Text, primary_key=True)
@@ -253,6 +265,9 @@ class DocumentRule(Base):
     condition: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
     note_ref: Mapped[str] = mapped_column(Text)
     page: Mapped[int] = mapped_column(Integer)
+    validation_status: Mapped[str] = mapped_column(Text, server_default="valid")
+    # Parsed rules: the note text the model read the rule from (checked word for word)
+    evidence: Mapped[str | None] = mapped_column(Text)
 
 
 class Quote(Base):

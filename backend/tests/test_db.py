@@ -6,11 +6,13 @@ Runs against a throwaway `procurement_test` database in the compose PostgreSQL.
 from decimal import Decimal
 
 import pytest
+from fakes import dataset_llm
 from sqlalchemy import func, insert, select, text, update
 from sqlalchemy.exc import DBAPIError, ProgrammingError
 
 from procurement.db import models as m
-from procurement.seed.load import WorkflowDataExists, load_dataset, table_counts
+from procurement.parsing.run import parse_dataset
+from procurement.seed.load import WorkflowDataExists, load_dataset, read_dataset, table_counts
 
 pytestmark = pytest.mark.db
 
@@ -174,3 +176,24 @@ def test_loader_refuses_to_replace_data_under_drafts(db, mcp_engine, generated):
         _new_bid_draft(conn)
     with pytest.raises(WorkflowDataExists):
         load_dataset(db, generated.dir, generated.dir.parent)
+
+
+def test_parsed_dataset_loads_with_its_provenance(db, generated, tmp_path):
+    _manifest, _parties, tenders, _quotes = read_dataset(generated.dir)
+    out = tmp_path / "parsed" / "seed-42"
+    report = parse_dataset(generated.dir, out, dataset_llm(tenders), progress=lambda _msg: None)
+    assert report["summary"]["passed"]
+    try:
+        counts = load_dataset(db, out, tmp_path)
+        assert counts["tender_items"] == generated.manifest["counts"]["tender_items"]
+        with db.connect() as conn:
+            sources = conn.execute(select(m.Tender.data_source).distinct()).scalars().all()
+            amended = conn.execute(
+                select(func.count())
+                .select_from(m.TenderChunk)
+                .where(m.TenderChunk.amends_section.is_not(None))
+            ).scalar_one()
+        assert sources == ["parsed"]
+        assert amended == sum(1 for t in tenders for c in t.clauses if c.amends)
+    finally:
+        load_dataset(db, generated.dir, generated.dir.parent)  # restore ground truth for other tests

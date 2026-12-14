@@ -16,6 +16,8 @@ COMMISSION_RATE = Decimal("0.03")
 DISCLAIMER = "Synthetic document generated for software testing. Not a real tender."
 
 EU_COUNTRY_CODES = frozenset({"DE", "FR", "IT", "NL", "ES", "IE"})
+# European origin for the CEP rule: EU countries plus the UK and Switzerland (decision 30)
+EUROPEAN_ORIGIN_CODES = EU_COUNTRY_CODES | {"GB", "CH"}
 
 
 @dataclass(frozen=True)
@@ -400,6 +402,8 @@ MANUFACTURERS: tuple[Party, ...] = (
     ),
     Party("M11", "Biofarma Itapora Ltda", "Brazil", "BR", ("excipient_other", "starch_other")),
     Party("M12", "PT Selatan Pati Nusantara", "Indonesia", "ID", ("starch_maize", "starch_other")),
+    Party("M13", "Feldmatt Wirkstoffe AG", "Switzerland", "CH", ("api",)),
+    Party("M14", "Harrowgate Fine Synthesis Ltd", "United Kingdom", "GB", ("api",)),
 )
 
 SUPPLIERS: tuple[Party, ...] = (

@@ -11,24 +11,33 @@ The full plan is in [docs/plan.md](docs/plan.md) and design decisions are in
 | Stage | State |
 | --- | --- |
 | 1. Foundation: repo, schema, Docker Compose, data generator | Done |
-| 2–10 | Not started |
+| 2. Parsing and search | Done |
+| 3–10 | Not started |
 
 ## Setup
 
 Prerequisites: Docker with Compose, and [uv](https://docs.astral.sh/uv/) for local development.
 
 1. Copy `.env.example` to `.env` and fill in every value. The database passwords can be any
-   random strings. `.env` is git-ignored; never commit it.
+   random strings. `GEMINI_API_KEY` comes from Google AI Studio; the free tier is enough.
+   `.env` is git-ignored; never commit it.
 2. Load the synthetic data with one command:
 
    ```
    docker compose run --rm seed
    ```
 
-   This starts PostgreSQL (pgvector), applies migrations, creates the restricted database
-   roles, generates seed 42 into `data/generated/seed-42/` (tender PDFs, ground-truth JSON and
-   `manifest.json`) and loads it. It prints the row count of every table next to the manifest.
-   Use `docker compose run --rm seed --seed 7` for another dataset.
+   This starts PostgreSQL (pgvector), applies migrations and creates the restricted database
+   roles. It generates seed 42 into `data/generated/seed-42/` (tender PDFs, ground-truth JSON
+   and `manifest.json`). It then parses the PDFs into `data/parsed/seed-42/` and scores them
+   against the ground truth in `report.md`. Finally it loads the parsed tenders and embeds the
+   clauses for search. Model answers are cached in `.cache/llm`, so a second run makes no calls.
+
+   Without a model key, or in CI: `docker compose run --rm seed --source truth --no-embed`
+   loads the ground truth instead. Use `--seed 7` for another dataset.
+
+Other commands (from `backend/`, with `uv run`): `procurement parse --seed 42` parses and
+scores only; `procurement search T07 "bid validity period"` searches one tender's clauses.
 
 ## Tests
 
@@ -40,6 +49,8 @@ uv run pytest
 ```
 
 The database tests use a throwaway `procurement_test` database in the same PostgreSQL.
+The default run makes no model calls (a fake model answers from ground truth). Tests that
+call Gemini are opt-in: `uv run pytest -m live`.
 
 ## Layout
 
@@ -49,11 +60,15 @@ backend/
     config.py          settings from .env (secrets never printed)
     db/                schema, database roles and grants, approval guards
     generator/         synthetic catalogue, planted cases, PDF layouts, writer
-    seed/              loads ground truth into PostgreSQL
+    llm/               model interface, Gemini client, fake model, cache, pacing
+    parsing/           PDF reading, clause and schedule parsers, model extraction, report
+    search.py          clause embeddings and hybrid search
+    seed/              loads ground truth or parsed data into PostgreSQL
     cli.py             `procurement generate | migrate | load | seed`
   migrations/          Alembic
   tests/
 data/generated/        generated datasets (git-ignored)
+data/parsed/           parsed datasets and parse reports (git-ignored)
 docs/                  plan and decisions
 docker-compose.yml
 ```

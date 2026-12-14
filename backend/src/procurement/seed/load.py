@@ -1,4 +1,4 @@
-"""Load generator ground truth into PostgreSQL in one transaction.
+"""Load a dataset (generator ground truth or parsed tenders) into PostgreSQL in one transaction.
 
 The load replaces all reference and tender data. It refuses to run if any drafts,
 approvals or agent runs exist, so it can never silently discard workflow history.
@@ -91,6 +91,7 @@ def load_dataset(engine: Engine, dataset_dir: Path, data_root: Path) -> dict[str
                 "closing_date": t.closing_date,
                 "form_validity_date": t.form_validity_date,
                 "layout_variant": t.layout_variant,
+                "data_source": t.data_source,
                 "pdf_path": stored_path,
             }
         )
@@ -103,6 +104,8 @@ def load_dataset(engine: Engine, dataset_dir: Path, data_root: Path) -> dict[str
                     "heading": c.heading,
                     "text": c.text,
                     "page": c.page,
+                    "amends_section": c.amends[0] if c.amends else None,
+                    "amends_clause_no": c.amends[1] if c.amends else None,
                 }
             )
         item_ids = {i.item_no: i.item_id for i in t.items}
@@ -124,6 +127,7 @@ def load_dataset(engine: Engine, dataset_dir: Path, data_root: Path) -> dict[str
                     "min_shelf_life_years": i.min_shelf_life_years,
                     "sample_qty_g": i.sample_qty_g,
                     "validation_status": i.validation_status,
+                    "validation_notes": i.validation_notes,
                 }
             )
         for r in t.requirements:

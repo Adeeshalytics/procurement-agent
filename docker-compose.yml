@@ -17,7 +17,8 @@ services:
       timeout: 3s
       retries: 30
 
-  # One-shot loader: `docker compose run --rm seed` (optionally: --seed 7)
+  # One-shot loader: `docker compose run --rm seed` generates, parses the PDFs (Gemini),
+  # loads the parsed tenders and embeds the clauses. Offline / CI: add `--source truth --no-embed`.
   seed:
     build: ./backend
     profiles: ["seed"]
@@ -33,8 +34,12 @@ services:
       MCP_DB_PASSWORD: ${MCP_DB_PASSWORD:?Set MCP_DB_PASSWORD in .env}
       API_DB_PASSWORD: ${API_DB_PASSWORD:?Set API_DB_PASSWORD in .env}
       DATA_DIR: /app/data
+      # Optional: only needed for the default parsed source and for embeddings
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      LLM_CACHE_DIR: /app/.cache/llm
     volumes:
       - ./data:/app/data
+      - ./.cache:/app/.cache
     entrypoint: ["procurement", "seed"]
     command: ["--seed", "42"]
 

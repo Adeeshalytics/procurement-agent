@@ -5,6 +5,8 @@ description = "Procurement agent and MCP server on synthetic tender data"
 requires-python = ">=3.13"
 dependencies = [
     "alembic>=1.14",
+    "google-genai>=3.9.0",
+    "pdfplumber>=0.11.11",
     "pgvector>=0.3",
     "psycopg[binary]>=3.2",
     "pydantic>=2.9",
@@ -32,7 +34,11 @@ packages = ["src/procurement"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["db: needs the PostgreSQL service from docker compose"]
+markers = [
+    "db: needs the PostgreSQL service from docker compose",
+    "live: calls the real model API (opt in with: pytest -m live)",
+]
+addopts = "-m 'not live'"
 
 [tool.ruff]
 line-length = 110

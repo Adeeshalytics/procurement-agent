@@ -85,7 +85,7 @@ class TenderItemRec(Record):
     item_no: int
     material_name: str
     pharmacopoeia_grade: str
-    material_key: str
+    material_key: str | None  # None when a parsed row names a material not in the catalogue
     category: Category
     specs: dict[str, str]
     pack_size: str
@@ -95,6 +95,7 @@ class TenderItemRec(Record):
     min_shelf_life_years: Literal[3, 4]
     sample_qty_g: int
     validation_status: Literal["valid", "needs_review"] = "valid"
+    validation_notes: list[str] = Field(default_factory=list)  # why a parsed row needs review
 
 
 class RequirementRec(Record):
@@ -117,6 +118,8 @@ class DocumentRuleRec(Record):
     condition: dict[str, Any] = Field(default_factory=dict)
     note_ref: str
     page: int = 0
+    validation_status: Literal["valid", "needs_review"] = "valid"
+    evidence: str | None = None  # parsed rules: the note text the rule was read from
 
 
 class TenderRec(Record):
@@ -124,12 +127,13 @@ class TenderRec(Record):
     reference: str
     title: str
     buyer_name: str
-    issued_on: date
+    issued_on: date | None = None  # not printed in the PDF; known only from ground truth
     closing_date: date
     form_validity_date: date
-    quote_validity_days: int  # governing value (ground truth)
-    layout_variant: Literal["A", "B", "C"]
+    quote_validity_days: int  # governing value
+    layout_variant: Literal["A", "B", "C"] | None = None  # ground truth only
     pdf_file: str
+    data_source: Literal["truth", "parsed"] = "truth"
     clauses: list[ClauseRec]
     items: list[TenderItemRec]
     requirements: list[RequirementRec]
@@ -176,7 +180,8 @@ class QuoteExpectation(Record):
     quote_id: str
     item_id: str
     role: Literal["planted", "distractor"]
-    defects: list[str]  # empty means fully compliant
+    defects: list[str]  # empty means compliant
+    gaps: list[str] = []  # later-stage documents missing at bid; still compliant (decision 29, 31)
     expected_compliant: bool
 
 

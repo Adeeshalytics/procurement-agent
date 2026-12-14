@@ -159,7 +159,9 @@ The current protocol is stateless. Pass identifiers such as `tender_id` in each 
 | Price basis | C&F only; reject FOB and EXW |
 | Transport | Reject sea quotes for Air Only items |
 | All items | Manufacturer's authorization form, GMP certificate with product list, certificate of analysis |
-| APIs | Drug Master File, plus a certificate of suitability for European origin; due at award |
+| APIs | Drug Master File, plus a certificate of suitability for European origin (EU countries, the UK and Switzerland); due at award |
+| Documents due at award or shipment | A document due later, or the written commitment for it, that is missing at bid stage does not fail the quote: the result is pass with the gap recorded, and an RFQ is staged |
+| Supplier selection | Among an item's compliant quotes, choose the lowest supplier C&F total (unit price × quantity), excluding our commission. A tie goes to a person as needs review |
 | Starch | Non-GMO and food safety certificates for maize/corn and pre-gelatinised starch, selected by an explicit category, not by the word "starch" |
 | Lactose | Veterinary and health certificates |
 | Samples and questionnaire | Waived only when we supplied the same `material_key` from the same manufacturer satisfactorily in the two years before closing. The buyer may still ask for samples |
