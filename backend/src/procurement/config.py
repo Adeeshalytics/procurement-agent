@@ -41,6 +41,15 @@ class Settings(BaseSettings):
     embedding_dims: int = 768
     llm_requests_per_minute: int = 10
     llm_max_retries: int = 4
+    llm_timeout_seconds: float = 90.0
+    # List prices for the cost estimate (USD per million tokens; output includes thinking).
+    # The free tier is not billed; these give the would-be cost (decision 66).
+    llm_input_price_per_mtok: Decimal = Decimal("0.30")
+    llm_output_price_per_mtok: Decimal = Decimal("2.50")
+    # Agent limits (plan: "Limits and safety")
+    agent_max_steps: int = 15
+    agent_tool_timeout_seconds: float = 30.0
+    agent_tool_retries: int = 2
     llm_cache_enabled: bool = True
     llm_cache_dir: Path = REPO_ROOT / ".cache" / "llm"
     # Minimum cosine similarity for a search result (calibrated on probe queries in Stage 2)

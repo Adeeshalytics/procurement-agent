@@ -196,6 +196,12 @@ def cmd_mcp(args) -> int:
     return 0
 
 
+def cmd_agent(args) -> int:
+    from procurement.agent.run import cmd_run, cmd_trace
+
+    return cmd_run(args) if args.agent_command == "run" else cmd_trace(args)
+
+
 def cmd_seed(args) -> int:
     cmd_migrate(args)
     args.out = None
@@ -259,6 +265,16 @@ def main(argv: list[str] | None = None) -> int:
     mc.add_argument("--host", default="127.0.0.1")
     mc.add_argument("--port", type=int, default=8001)
 
+    ag = sub.add_parser("agent", help="run the agent, or show a run's trace")
+    agsub = ag.add_subparsers(dest="agent_command", required=True)
+    ar = agsub.add_parser("run", help="run the agent on one item, or on every quoted item of a tender")
+    ar.add_argument("tender")
+    ar.add_argument("--item", help="one item id, e.g. T01-021")
+    ar.add_argument("--url", help="use an MCP server over HTTP, e.g. http://127.0.0.1:8001/mcp")
+    ar.add_argument("--allow-quote-rfq", action="store_true", help="with --item: may stage QUOTE RFQs")
+    at = agsub.add_parser("trace", help="print a run step by step")
+    at.add_argument("run_id")
+
     s = sub.add_parser("seed", help="migrate, generate, parse, load and embed in one step")
     s.add_argument("--seed", type=int, default=42)
     s.add_argument("--source", choices=("parsed", "truth"), default="parsed")
@@ -274,12 +290,13 @@ def main(argv: list[str] | None = None) -> int:
         "search": cmd_search,
         "check": cmd_check,
         "mcp": cmd_mcp,
+        "agent": cmd_agent,
     }
     if args.command in handlers:
         result = handlers[args.command](args)
         if args.command == "parse":
             return 0 if result["summary"]["passed"] else 1
-        return result if args.command == "check" else 0
+        return result if args.command in ("check", "agent") else 0
     return cmd_seed(args)
 
 

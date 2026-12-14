@@ -5,7 +5,7 @@ import math
 import re
 from collections.abc import Callable
 
-from procurement.llm.base import EmbedKind, LLMError, T, Usage
+from procurement.llm.base import EmbedKind, LLMError, T, ToolCall, ToolSpec, ToolTurn, Usage
 
 Responder = Callable[[str, str, type], dict | str]
 
@@ -17,8 +17,15 @@ class FakeLLM:
     model = "fake-model"
     embedding_model = "fake-embedding"
 
-    def __init__(self, responders: dict[str, Responder] | None = None, dims: int = 768):
+    def __init__(
+        self,
+        responders: dict[str, Responder] | None = None,
+        dims: int = 768,
+        agent: "Callable[[list[dict], list[ToolSpec]], ToolTurn] | None" = None,
+    ):
+        """`agent` scripts tool turns: (history, tools) -> ToolTurn."""
         self.responders = responders or {}
+        self.agent = agent
         self.dims = dims
         self.usage = Usage()
         self.prompts: list[tuple[str, str]] = []
@@ -45,3 +52,20 @@ class FakeLLM:
             norm = math.sqrt(sum(v * v for v in vec)) or 1.0
             out.append([v / norm for v in vec])
         return out
+
+    def tool_turn(self, *, system: str, history: list[dict], tools: list[ToolSpec], purpose: str) -> ToolTurn:
+        self.usage.add(purpose, cached=False, input_tokens=10, output_tokens=5)
+        if self.agent is None:
+            raise LLMError("fake model has no scripted agent")
+        return self.agent(history, tools)
+
+
+def scripted_turn(calls: list[tuple[str, dict]] | None = None, text: str = "", prefix: str = "c") -> ToolTurn:
+    """A turn that calls the given tools (name, arguments) or, with no calls, answers with text."""
+    import uuid
+
+    made = [ToolCall(id=f"{prefix}-{uuid.uuid4().hex[:8]}", name=n, arguments=a) for n, a in (calls or [])]
+    items = [{"type": "function_call", "id": c.id, "name": c.name, "arguments": c.arguments} for c in made]
+    if text:
+        items.append({"type": "model_output", "content": [{"type": "text", "text": text}]})
+    return ToolTurn(calls=made, text=text, history_items=items, input_tokens=10, output_tokens=5)

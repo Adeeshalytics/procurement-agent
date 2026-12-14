@@ -14,7 +14,8 @@ The full plan is in [docs/plan.md](docs/plan.md) and design decisions are in
 | 2. Parsing and search | Done |
 | 3. Compliance rules, price and supplier selection | Done |
 | 4. MCP server | Done |
-| 5–10 | Not started |
+| 5. Agent loop and tracing | Done |
+| 6–10 | Not started |
 
 ## Setup
 
@@ -52,6 +53,15 @@ tools stage drafts: `stage_supplier_rfq` and `save_bid_draft`. Both build their 
 and insert it as `pending_approval`. No tool can approve or send anything, and the database role
 could not do so either. `search_tender_text` needs `GEMINI_API_KEY` to embed the query.
 
+**Agent.** `procurement agent run T01 --item T01-050` runs the agent on one item; without
+`--item` it works through every quoted item of the tender, one at a time. Gemini chooses the
+tool calls and our own loop runs them through the MCP tools (in-process, or `--url
+http://127.0.0.1:8001/mcp`). The loop allows at most 15 tool calls per item, puts a timeout on
+every call, retries transport failures twice, and keeps each run to its own item. Every model
+call and tool call is recorded in `agent_runs` and `agent_steps`, with tokens and an estimated
+cost at list price. `procurement agent trace <run_id>` prints a run step by step. Drafts and RFQs
+carry the id of the run that staged them and wait for a person's approval.
+
 ## Tests
 
 ```
@@ -78,6 +88,7 @@ backend/
     search.py          clause embeddings and hybrid search
     rules/             compliance checks, bid price and supplier selection (no model)
     mcp_server/        MCP tools (SDK v2), draft templates, server entry points
+    agent/             agent loop, limits and tracing (no framework)
     seed/              loads ground truth or parsed data into PostgreSQL
     cli.py             `procurement generate | migrate | load | seed`
   migrations/          Alembic

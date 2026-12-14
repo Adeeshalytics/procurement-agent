@@ -55,3 +55,43 @@ def test_live_search_returns_nothing_for_an_unrelated_question(db, settings, llm
     index_chunks(db, llm, "T01")
     with db.connect() as conn:
         assert search(conn, llm, "T01", "what is the capital of France", k=3) == []
+
+
+@pytest.mark.db
+@pytest.mark.usefixtures("clean_workflow")
+def test_live_agent_saves_a_draft_for_one_item(db, mcp_engine, api_engine, settings, llm, generated):
+    """Stage 5 done-when: Gemini works through the C01 item and saves the bid draft."""
+    import asyncio
+
+    from sqlalchemy import text
+
+    from procurement.agent.run import run_items
+    from procurement.mcp_server.server import build_server
+    from procurement.mcp_server.service import ProcurementService
+    from procurement.rules import RuleConfig
+
+    c01 = next(c for c in generated.dataset.planted_cases if c.case_id == "C01")
+    index_chunks(db, llm, c01.tender_id)
+    server = build_server(ProcurementService(mcp_engine, llm, RuleConfig(), settings.search_min_similarity))
+    [r] = asyncio.run(
+        run_items(
+            c01.tender_id, [c01.item_id], server=server, llm=llm, settings=settings, trace_engine=api_engine
+        )
+    )
+    assert (r.status, r.outcome) == ("succeeded", "draft_saved"), r.error
+    assert r.tool_calls <= settings.agent_max_steps
+    assert [d["quote_id"] for d in r.staged["bid_drafts"]] == [c01.expected["quote_id"]]
+    assert r.staged["rfqs"] == []  # Q0001 has every document; the other quote fails transport
+    with api_engine.connect() as conn:
+        draft = conn.execute(
+            text("SELECT status, content FROM bid_drafts WHERE created_by_run_id = :r"), {"r": r.run_id}
+        ).one()
+        kinds = conn.execute(
+            text("SELECT kind, tool_name FROM agent_steps WHERE run_id = :r ORDER BY step_no"),
+            {"r": r.run_id},
+        ).all()
+    assert draft.status == "pending_approval"
+    assert draft.content["price"]["total_usd"] == c01.expected["total_usd"]
+    tools = [t for k, t in kinds if k == "tool_call"]
+    assert {"check_compliance", "save_bid_draft"} <= set(tools)
+    assert kinds[0].kind == "model_call" and kinds[-1].kind == "model_call"

@@ -1,6 +1,7 @@
 """A small model interface so the provider can be switched or compared later.
 
-Two operations only: JSON generation constrained to a Pydantic schema, and text embeddings.
+Three operations: JSON generation constrained to a Pydantic schema, text embeddings, and one
+turn of tool calling for the agent loop.
 """
 
 import copy
@@ -34,6 +35,57 @@ class Usage:
         self.by_purpose[purpose] = self.by_purpose.get(purpose, 0) + 1
 
 
+@dataclass(frozen=True)
+class ToolSpec:
+    name: str
+    description: str
+    parameters: dict[str, Any]  # JSON schema of the arguments
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    id: str
+    name: str
+    arguments: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class ToolResult:
+    call_id: str
+    name: str
+    content: str  # JSON text of the tool's result, or the error message
+    is_error: bool = False
+
+
+@dataclass
+class ToolTurn:
+    """One model turn. `history_items` are appended to the conversation unchanged."""
+
+    calls: list[ToolCall]
+    text: str
+    history_items: list[dict[str, Any]]
+    input_tokens: int = 0
+    output_tokens: int = 0  # including thinking
+    cached: bool = False
+
+
+def user_item(text: str) -> dict[str, Any]:
+    return {"type": "user_input", "content": [{"type": "text", "text": text}]}
+
+
+def result_items(results: list[ToolResult]) -> list[dict[str, Any]]:
+    return [
+        {
+            "type": "function_result",
+            "call_id": r.call_id,
+            "name": r.name,
+            "result": r.content,
+            "is_error": r.is_error,
+        }
+        for r in results
+    ]
+
+
 class LLMClient(Protocol):
     provider: str
     model: str
@@ -46,6 +98,12 @@ class LLMClient(Protocol):
 
     def embed(self, texts: list[str], *, kind: EmbedKind) -> list[list[float]]:
         """Return one vector per text, in order."""
+        ...
+
+    def tool_turn(
+        self, *, system: str, history: list[dict[str, Any]], tools: list[ToolSpec], purpose: str
+    ) -> ToolTurn:
+        """One model turn over the conversation so far; the model may call tools. Raises LLMError."""
         ...
 
 

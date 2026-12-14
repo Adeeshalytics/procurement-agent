@@ -8,7 +8,16 @@ read from settings and never logged.
 from pydantic import ValidationError
 
 from procurement.config import Settings
-from procurement.llm.base import EmbedKind, LLMError, T, Usage, inline_json_schema
+from procurement.llm.base import (
+    EmbedKind,
+    LLMError,
+    T,
+    ToolCall,
+    ToolSpec,
+    ToolTurn,
+    Usage,
+    inline_json_schema,
+)
 from procurement.llm.cache import DiskCache
 from procurement.llm.pacing import Pacer, with_retries
 
@@ -23,8 +32,12 @@ class GeminiClient:
         if not key:
             raise LLMError("GEMINI_API_KEY is not set in .env")
         from google import genai  # imported lazily so tests never need it
+        from google.genai import types
 
-        self._client = genai.Client(api_key=key)
+        # timeout is in milliseconds
+        self._client = genai.Client(
+            api_key=key, http_options=types.HttpOptions(timeout=int(settings.llm_timeout_seconds * 1000))
+        )
         self.model = settings.llm_model
         self.embedding_model = settings.embedding_model
         self.dims = settings.embedding_dims
@@ -71,6 +84,53 @@ class GeminiClient:
         result = _parse(schema, text, purpose)  # parse before caching: never cache bad output
         self.cache.put(key, {"text": text})
         return result
+
+    # ------------------------------------------------------------ tool calling
+
+    def tool_turn(self, *, system: str, history: list[dict], tools: list[ToolSpec], purpose: str) -> ToolTurn:
+        declared = [
+            {"type": "function", "name": t.name, "description": t.description, "parameters": t.parameters}
+            for t in tools
+        ]
+        key = DiskCache.key(
+            op="tool_turn",
+            provider=self.provider,
+            model=self.model,
+            system=system,
+            history=history,
+            tools=declared,
+        )
+        cached = self.cache.get(key)
+        if cached is not None:
+            self.usage.add(purpose, cached=True)
+            return _turn(cached, cached=True)
+
+        def call():
+            return self._client.interactions.create(
+                model=self.model, input=history, system_instruction=system, tools=declared, store=False
+            )
+
+        interaction = with_retries(
+            call, attempts=self.attempts, pacer=self.pacer, what=f"tool turn {purpose}"
+        )
+        if str(interaction.status) not in ("completed", "requires_action"):
+            raise LLMError(f"{purpose}: the model stopped with status {interaction.status}")
+        usage = interaction.usage
+        record = {
+            "steps": [
+                st.model_dump(mode="json", exclude_none=True, by_alias=True) for st in interaction.steps or []
+            ],
+            "text": interaction.output_text or "",
+            "input_tokens": getattr(usage, "total_input_tokens", 0) or 0,
+            "output_tokens": (getattr(usage, "total_output_tokens", 0) or 0)
+            + (getattr(usage, "total_thought_tokens", 0) or 0),
+        }
+        self.usage.add(
+            purpose, cached=False, input_tokens=record["input_tokens"], output_tokens=record["output_tokens"]
+        )
+        turn = _turn(record, cached=False)
+        self.cache.put(key, record)
+        return turn
 
     # ------------------------------------------------------------ embeddings
 
@@ -120,3 +180,19 @@ def _parse(schema: type[T], text: str, purpose: str) -> T:
         raise LLMError(
             f"{purpose}: model output does not fit {schema.__name__} ({exc.error_count()} errors)"
         ) from exc
+
+
+def _turn(record: dict, *, cached: bool) -> ToolTurn:
+    calls = [
+        ToolCall(id=st["id"], name=st["name"], arguments=st.get("arguments") or {})
+        for st in record["steps"]
+        if st.get("type") == "function_call"
+    ]
+    return ToolTurn(
+        calls=calls,
+        text=record["text"],
+        history_items=record["steps"],
+        input_tokens=record["input_tokens"],
+        output_tokens=record["output_tokens"],
+        cached=cached,
+    )
