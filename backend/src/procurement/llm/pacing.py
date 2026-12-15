@@ -1,7 +1,9 @@
 """Request pacing and retries, to stay inside free-tier rate limits."""
 
 import logging
+import queue
 import random
+import threading
 import time
 from collections.abc import Callable
 
@@ -34,6 +36,34 @@ def status_of(exc: BaseException) -> int | None:
     return None
 
 
+class DeadlineExceeded(TimeoutError):
+    """A call ran past its hard wall-clock deadline (for example, a stalled connection)."""
+
+
+def call_with_deadline[R](fn: Callable[[], R], seconds: float) -> R:
+    """Run fn, giving up after `seconds` even if the HTTP client's own timeout never fires.
+
+    fn runs in a daemon thread, which is left behind if it stalls: it cannot be cancelled,
+    but it no longer blocks the caller or keeps the process alive.
+    """
+    box: queue.Queue = queue.Queue(maxsize=1)
+
+    def target():
+        try:
+            box.put((True, fn()))
+        except BaseException as exc:  # noqa: BLE001 - re-raised in the caller
+            box.put((False, exc))
+
+    threading.Thread(target=target, daemon=True, name="llm-call").start()
+    try:
+        ok, value = box.get(timeout=seconds)
+    except queue.Empty:
+        raise DeadlineExceeded(f"no response within {seconds:.0f}s") from None
+    if ok:
+        return value
+    raise value
+
+
 def is_retryable(exc: BaseException) -> bool:
     status = status_of(exc)
     if status is not None:
@@ -43,13 +73,21 @@ def is_retryable(exc: BaseException) -> bool:
         "APIConnectionError",
         "APITimeoutError",
         "ConnectError",
+        "DeadlineExceeded",
         "ReadTimeout",
         "TimeoutException",
     }
 
 
 def with_retries[R](
-    fn: Callable[[], R], *, attempts: int, pacer: Pacer, what: str, sleep=time.sleep, base_delay: float = 8.0
+    fn: Callable[[], R],
+    *,
+    attempts: int,
+    pacer: Pacer,
+    what: str,
+    sleep=time.sleep,
+    base_delay: float = 8.0,
+    deadline: float | None = None,
 ) -> R:
     """Call fn, pacing every attempt and backing off on rate limits and server errors.
 
@@ -58,7 +96,7 @@ def with_retries[R](
     for attempt in range(1, attempts + 1):
         pacer.wait()
         try:
-            return fn()
+            return fn() if deadline is None else call_with_deadline(fn, deadline)
         except Exception as exc:  # noqa: BLE001 - provider SDKs raise many types
             if attempt == attempts or not is_retryable(exc):
                 raise

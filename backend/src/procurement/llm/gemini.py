@@ -42,6 +42,8 @@ class GeminiClient:
         self.embedding_model = settings.embedding_model
         self.dims = settings.embedding_dims
         self.attempts = settings.llm_max_retries + 1
+        # hard limit per attempt, in case a stalled connection outlives the HTTP timeout
+        self.deadline = settings.llm_timeout_seconds + 30
         self.cache = DiskCache(settings.llm_cache_dir, settings.llm_cache_enabled)
         self.pacer = Pacer(settings.llm_requests_per_minute)
         self.usage = Usage()
@@ -72,7 +74,9 @@ class GeminiClient:
                 store=False,
             )
 
-        interaction = with_retries(call, attempts=self.attempts, pacer=self.pacer, what=f"generate {purpose}")
+        interaction = with_retries(
+            call, attempts=self.attempts, pacer=self.pacer, what=f"generate {purpose}", deadline=self.deadline
+        )
         text = interaction.output_text or ""
         usage = interaction.usage
         self.usage.add(
@@ -111,7 +115,11 @@ class GeminiClient:
             )
 
         interaction = with_retries(
-            call, attempts=self.attempts, pacer=self.pacer, what=f"tool turn {purpose}"
+            call,
+            attempts=self.attempts,
+            pacer=self.pacer,
+            what=f"tool turn {purpose}",
+            deadline=self.deadline,
         )
         if str(interaction.status) not in ("completed", "requires_action"):
             raise LLMError(f"{purpose}: the model stopped with status {interaction.status}")
@@ -161,7 +169,9 @@ class GeminiClient:
                     config=types.EmbedContentConfig(output_dimensionality=self.dims),
                 )
 
-            response = with_retries(call, attempts=self.attempts, pacer=self.pacer, what="embed")
+            response = with_retries(
+                call, attempts=self.attempts, pacer=self.pacer, what="embed", deadline=self.deadline
+            )
             vectors = [e.values for e in response.embeddings or []]
             if len(vectors) != len(batch) or any(len(v or []) != self.dims for v in vectors):
                 raise LLMError("embedding response does not match the request")

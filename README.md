@@ -15,7 +15,8 @@ The full plan is in [docs/plan.md](docs/plan.md) and design decisions are in
 | 3. Compliance rules, price and supplier selection | Done |
 | 4. MCP server | Done |
 | 5. Agent loop and tracing | Done |
-| 6–10 | Not started |
+| 6. Evals | Built and tested; baseline run pending (see below) |
+| 7–10 | Not started |
 
 ## Setup
 
@@ -62,6 +63,18 @@ call and tool call is recorded in `agent_runs` and `agent_steps`, with tokens an
 cost at list price. `procurement agent trace <run_id>` prints a run step by step. Drafts and RFQs
 carry the id of the run that staged them and wait for a person's approval.
 
+**Evals.** `evals/cases.yaml` holds 30 eval cases from the plan and 5 supplementary ones, each
+with its expected draft, RFQs, failed check and values, samples and cited clause. Grading is
+code, not a model. `procurement eval run` recreates a separate `procurement_eval` database, runs
+every case three times against the live model without the cache, and saves results to
+`evals/results/` after each item. `--cases C01,S02` runs a subset, `--repeats N` changes the
+count, and `--resume FILE` continues a run stopped by a rate limit or outage. `procurement eval
+report FILE` prints task success, extraction and citation accuracy, unsafe writes, wrong tool
+calls, run times, tokens and estimated cost; with two files it compares them.
+
+The baseline is not recorded yet. A first run passed all 74 case runs that got model answers,
+then Gemini stopped responding (decision 78). The numbers will go here once the run completes.
+
 ## Tests
 
 ```
@@ -89,12 +102,14 @@ backend/
     rules/             compliance checks, bid price and supplier selection (no model)
     mcp_server/        MCP tools (SDK v2), draft templates, server entry points
     agent/             agent loop, limits and tracing (no framework)
+    evals/             eval cases loader, grader, runner and report
     seed/              loads ground truth or parsed data into PostgreSQL
-    cli.py             `procurement generate | migrate | load | seed`
+    cli.py             `procurement generate | migrate | load | seed | agent | eval`
   migrations/          Alembic
   tests/
 data/generated/        generated datasets (git-ignored)
 data/parsed/           parsed datasets and parse reports (git-ignored)
+evals/                 eval cases (cases.yaml) and results
 docs/                  plan and decisions
 docker-compose.yml
 ```

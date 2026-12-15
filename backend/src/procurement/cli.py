@@ -202,6 +202,29 @@ def cmd_agent(args) -> int:
     return cmd_run(args) if args.agent_command == "run" else cmd_trace(args)
 
 
+def cmd_eval(args) -> int:
+    from procurement.evals.report import format_comparison, format_summary, load
+
+    if args.eval_command == "report":
+        docs = [load(Path(f)) for f in args.files]
+        print(format_summary(docs[0]) if len(docs) == 1 else format_comparison(docs[0], docs[1]))
+        return 0
+    from procurement.evals.runner import QuotaExhausted, run_eval
+
+    try:
+        path = run_eval(
+            case_ids=args.cases.split(",") if args.cases else None,
+            repeats=args.repeats,
+            resume=Path(args.resume) if args.resume else None,
+        )
+    except QuotaExhausted:
+        return 2
+    print()
+    print(format_summary(load(path)))
+    print(f"\nSaved {path}")
+    return 0
+
+
 def cmd_seed(args) -> int:
     cmd_migrate(args)
     args.out = None
@@ -275,6 +298,15 @@ def main(argv: list[str] | None = None) -> int:
     at = agsub.add_parser("trace", help="print a run step by step")
     at.add_argument("run_id")
 
+    ev = sub.add_parser("eval", help="run the eval set, or report on saved runs")
+    evsub = ev.add_subparsers(dest="eval_command", required=True)
+    er = evsub.add_parser("run", help="run the eval cases against a fresh eval database")
+    er.add_argument("--cases", help="comma-separated case ids, e.g. C01,S02 (default: all)")
+    er.add_argument("--repeats", type=int, default=3)
+    er.add_argument("--resume", help="a saved results file to continue")
+    ep = evsub.add_parser("report", help="summarize a saved run, or compare two")
+    ep.add_argument("files", nargs="+", help="one results file, or two to compare")
+
     s = sub.add_parser("seed", help="migrate, generate, parse, load and embed in one step")
     s.add_argument("--seed", type=int, default=42)
     s.add_argument("--source", choices=("parsed", "truth"), default="parsed")
@@ -291,12 +323,13 @@ def main(argv: list[str] | None = None) -> int:
         "check": cmd_check,
         "mcp": cmd_mcp,
         "agent": cmd_agent,
+        "eval": cmd_eval,
     }
     if args.command in handlers:
         result = handlers[args.command](args)
         if args.command == "parse":
             return 0 if result["summary"]["passed"] else 1
-        return result if args.command in ("check", "agent") else 0
+        return result if args.command in ("check", "agent", "eval") else 0
     return cmd_seed(args)
 
 
