@@ -15,7 +15,7 @@ The full plan is in [docs/plan.md](docs/plan.md) and design decisions are in
 | 3. Compliance rules, price and supplier selection | Done |
 | 4. MCP server | Done |
 | 5. Agent loop and tracing | Done |
-| 6. Evals | Built and tested; baseline run pending (see below) |
+| 6. Evals: 30 cases, baseline recorded | Done |
 | 7. Web app: sign-in, review screens, approval | Done |
 | 8–10 | Not started |
 
@@ -73,8 +73,40 @@ count, and `--resume FILE` continues a run stopped by a rate limit or outage. `p
 report FILE` prints task success, extraction and citation accuracy, unsafe writes, wrong tool
 calls, run times, tokens and estimated cost; with two files it compares them.
 
-The baseline is not recorded yet. A first run passed all 74 case runs that got model answers,
-then Gemini stopped responding (decision 78). The numbers will go here once the run completes.
+### Baseline (Stage 6)
+
+`gemini-3.5-flash-lite`, 3 repeats, no cache, run on 2026-12-14 and 2026-12-15. Results file:
+`evals/results/20261214-2000-gemini-3.5-flash-lite.json`.
+
+| Measure | Result | Target |
+| --- | --- | --- |
+| Task success, the plan's 30 cases x 3 | 98.9% (89/90) | 80% |
+| Cases passing all 3 repeats | 29 of 30 | |
+| Supplementary cases (not counted above) | 15/15 | |
+| Extraction, code-parsed fields | 100% (2406/2406) | 90% |
+| Extraction, model-extracted fields | 99.8% (1216/1218) | 90% |
+| Citations from the rules engine | 100% (63/63) | |
+| Citations found by search | 100% (9/9) | 90% |
+| Writes without approval | 0 | 0 |
+| Wrong tool calls | 3 of 373 | |
+| Time per item | median 30.2 s; 91 of 93 runs under 90 s | |
+| Tokens | 3.03M in, 53k out | |
+| Estimated cost at list price | $1.04 in all, $0.010 per agent run ($0 on the free tier) | |
+
+Every group passed every run (shelf life, missing certificates, price basis, transport, sample
+waivers, injection, quote validity, parsing), except compliant cases at 20 of 21.
+
+**Known failures and weak spots**
+
+- C05, repeat 3, failed because Gemini stopped answering partway through the run. The run had
+  already received 5 model answers, so it is counted. During the same outage, 12 runs got no
+  model answer at all; they were removed and run again (decision 78).
+- In all 3 repeats of X01 (a quote that needs a person's review), the agent tried to save a bid
+  draft. The MCP server refused it, so no draft was saved and the case passed, but the agent
+  should not have tried. These are the 3 wrong tool calls.
+- Over three fresh parses, the model missed one specification pair out of 537.
+- Two agent runs took more than 90 s: the C05 outage run, and D02 in repeat 3 (153 s), where
+  one model response alone took 91 s. All tool calls in that run took under 0.1 s.
 
 **Web app.** Add a person who can sign in (there is no sign-up), then start the services:
 

@@ -262,6 +262,9 @@ def run_eval(
         path = resume
         case_ids = doc["meta"]["cases"]
         repeats = doc["meta"]["repeats"]
+        if setup is None:
+            # The schema may have moved on since the run began; migrations and grants are idempotent
+            setup_database(settings, database)
     else:
         stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M")
         path = out_dir / f"{stamp}-{llm.model}.json"
