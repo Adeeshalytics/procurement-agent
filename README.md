@@ -16,7 +16,8 @@ The full plan is in [docs/plan.md](docs/plan.md) and design decisions are in
 | 4. MCP server | Done |
 | 5. Agent loop and tracing | Done |
 | 6. Evals | Built and tested; baseline run pending (see below) |
-| 7–10 | Not started |
+| 7. Web app: sign-in, review screens, approval | Done |
+| 8–10 | Not started |
 
 ## Setup
 
@@ -75,6 +76,27 @@ calls, run times, tokens and estimated cost; with two files it compares them.
 The baseline is not recorded yet. A first run passed all 74 case runs that got model answers,
 then Gemini stopped responding (decision 78). The numbers will go here once the run completes.
 
+**Web app.** Add a person who can sign in (there is no sign-up), then start the services:
+
+```
+cd backend
+uv run procurement user add alice --name "Alice Reviewer"
+cd ..
+docker compose up -d --build mcp api web
+```
+
+Open http://localhost:3000. The review screen lists every bid draft and RFQ waiting for a
+decision. A bid draft shows its Required vs Offered table, the C&F price with the commission
+shown separately, gaps and cited clauses; an RFQ shows the email, which you can edit. Approving
+or rejecting records your name and the version you saw. If the draft changed since you opened
+it, the decision is refused. Editing returns a draft to pending approval. Prices, results and
+citations cannot be edited, and nothing is ever sent. The item screen shows each quote's
+compliance result and can start an agent run on that item, with its trace shown step by step.
+
+The `web` service (Next.js) forwards `/api` to the `api` service (FastAPI, `pa_api` role), whose
+agent runs reach data through the `mcp` service. All three listen on localhost only. Other user
+commands: `procurement user list | password NAME | disable NAME | enable NAME`.
+
 ## Tests
 
 ```
@@ -84,7 +106,8 @@ uv sync
 uv run pytest
 ```
 
-The database tests use a throwaway `procurement_test` database in the same PostgreSQL.
+The database and API tests use a throwaway `procurement_test` database in the same
+PostgreSQL. For the web app: `cd web`, `npm ci`, `npm run lint` and `npm run build`.
 The default run makes no model calls (a fake model answers from ground truth). Tests that
 call Gemini are opt-in: `uv run pytest -m live`.
 
@@ -102,14 +125,16 @@ backend/
     rules/             compliance checks, bid price and supplier selection (no model)
     mcp_server/        MCP tools (SDK v2), draft templates, server entry points
     agent/             agent loop, limits and tracing (no framework)
+    api/               FastAPI: sign-in, review, approvals, agent runs
     evals/             eval cases loader, grader, runner and report
     seed/              loads ground truth or parsed data into PostgreSQL
-    cli.py             `procurement generate | migrate | load | seed | agent | eval`
+    cli.py             `procurement generate | migrate | load | seed | agent | eval | user | api`
   migrations/          Alembic
   tests/
 data/generated/        generated datasets (git-ignored)
 data/parsed/           parsed datasets and parse reports (git-ignored)
 evals/                 eval cases (cases.yaml) and results
+web/                   Next.js web app (TypeScript)
 docs/                  plan and decisions
 docker-compose.yml
 ```
@@ -121,4 +146,6 @@ docker-compose.yml
 - A trigger keeps every new draft at `pending_approval`. A draft becomes approved or rejected
   only when an approval row exists for its current version. Editing a draft bumps its version
   and returns it to `pending_approval`.
-- Only the FastAPI role, `pa_api`, can record approvals.
+- Only the FastAPI role, `pa_api`, can record approvals, and only for a signed-in user.
+- `pa_api` can change only a draft's status, an RFQ's subject and body, and a bid draft's
+  reviewer note. It cannot change prices, results or citations, or create users.

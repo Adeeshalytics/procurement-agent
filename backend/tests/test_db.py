@@ -120,6 +120,9 @@ def test_mcp_role_cannot_stage_an_approved_draft(mcp_engine):
         "DELETE FROM quotes",
         "UPDATE quotes SET price_basis = 'CF'",
         "INSERT INTO agent_runs (tender_id, model) VALUES ('T01', 'x')",
+        "SELECT * FROM users",
+        "SELECT * FROM sessions",
+        "INSERT INTO sessions (token_hash, username, expires_at) VALUES ('x', 'x', now())",
     ],
 )
 def test_mcp_role_cannot_approve_or_change_data(mcp_engine, statement):
@@ -128,7 +131,7 @@ def test_mcp_role_cannot_approve_or_change_data(mcp_engine, statement):
 
 
 @pytest.mark.usefixtures("clean_workflow")
-def test_approval_needs_a_matching_record_and_edits_return_to_pending(mcp_engine, api_engine):
+def test_approval_needs_a_matching_record_and_edits_return_to_pending(mcp_engine, api_engine, reviewer):
     with mcp_engine.begin() as conn:
         draft_id = _new_bid_draft(conn)
 
@@ -140,7 +143,7 @@ def test_approval_needs_a_matching_record_and_edits_return_to_pending(mcp_engine
     with api_engine.begin() as conn:
         conn.execute(
             insert(m.Approval).values(
-                bid_draft_id=draft_id, draft_version=1, decision="approved", decided_by="reviewer-1"
+                bid_draft_id=draft_id, draft_version=1, decision="approved", decided_by=reviewer
             )
         )
         conn.execute(update(m.BidDraft).where(m.BidDraft.draft_id == draft_id).values(status="approved"))
@@ -152,7 +155,9 @@ def test_approval_needs_a_matching_record_and_edits_return_to_pending(mcp_engine
     # Editing an approved draft bumps the version and returns it to pending
     with api_engine.begin() as conn:
         conn.execute(
-            update(m.BidDraft).where(m.BidDraft.draft_id == draft_id).values(content={"matrix": ["edited"]})
+            update(m.BidDraft)
+            .where(m.BidDraft.draft_id == draft_id)
+            .values(reviewer_note="Checked the totals.", updated_by=reviewer)
         )
         row = conn.execute(
             select(m.BidDraft.status, m.BidDraft.version).where(m.BidDraft.draft_id == draft_id)
@@ -165,9 +170,42 @@ def test_approval_needs_a_matching_record_and_edits_return_to_pending(mcp_engine
     with pytest.raises(DBAPIError, match="current version"), api_engine.begin() as conn:
         conn.execute(
             insert(m.Approval).values(
-                bid_draft_id=draft_id, draft_version=1, decision="approved", decided_by="reviewer-1"
+                bid_draft_id=draft_id, draft_version=1, decision="approved", decided_by=reviewer
             )
         )
+
+
+@pytest.mark.usefixtures("clean_workflow")
+def test_an_approval_must_name_a_real_user(mcp_engine, api_engine):
+    with mcp_engine.begin() as conn:
+        draft_id = _new_bid_draft(conn)
+    with pytest.raises(DBAPIError, match="fk_approvals_decided_by"), api_engine.begin() as conn:
+        conn.execute(
+            insert(m.Approval).values(
+                bid_draft_id=draft_id, draft_version=1, decision="approved", decided_by="nobody"
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        # Prices, results, citations, documents and supplier stay as code built them (decision 80)
+        "UPDATE bid_drafts SET content = '{}'::jsonb",
+        "UPDATE bid_drafts SET item_id = 'T01-002'",
+        "UPDATE rfq_drafts SET requested_docs = '{COA}'",
+        "UPDATE rfq_drafts SET supplier_id = 'S02'",
+        "INSERT INTO bid_drafts (tender_id, item_id, content) VALUES ('T01', 'T01-001', '{}')",
+        "UPDATE approvals SET decision = 'approved'",
+        "DELETE FROM approvals",
+        "INSERT INTO users (username, display_name, password_hash) VALUES ('x1', 'x', 'x')",
+        "UPDATE users SET password_hash = 'x'",
+        "UPDATE quotes SET price_basis = 'CF'",
+    ],
+)
+def test_api_role_edits_only_what_a_person_may_edit(api_engine, statement):
+    with pytest.raises(ProgrammingError, match="permission denied"), api_engine.begin() as conn:
+        conn.execute(text(statement))
 
 
 @pytest.mark.usefixtures("clean_workflow")

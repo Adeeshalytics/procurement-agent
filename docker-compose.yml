@@ -63,5 +63,39 @@ services:
       - "127.0.0.1:8001:8001"
     entrypoint: ["procurement", "mcp", "--host", "0.0.0.0", "--port", "8001"]
 
+  # FastAPI for the web app (http://127.0.0.1:8000), as the pa_api role. It records approvals
+  # and runs the agent, which reaches data only through the MCP server above.
+  api:
+    build: ./backend
+    depends_on:
+      db:
+        condition: service_healthy
+      mcp:
+        condition: service_started
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-procurement}
+      API_DB_PASSWORD: ${API_DB_PASSWORD:?Set API_DB_PASSWORD in .env}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      MCP_URL: http://mcp:8001/mcp
+      WEB_ORIGINS: '["http://localhost:3000", "http://127.0.0.1:3000"]'
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      LLM_CACHE_ENABLED: "false"
+    ports:
+      - "127.0.0.1:8000:8000"
+    entrypoint: ["procurement", "api", "--host", "0.0.0.0", "--port", "8000"]
+
+  # Next.js web app (http://127.0.0.1:3000). It forwards /api to the api service.
+  web:
+    build:
+      context: ./web
+      args:
+        API_URL: http://api:8000
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:3000:3000"
+
 volumes:
   pgdata:

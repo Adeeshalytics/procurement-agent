@@ -12,6 +12,7 @@ from typing import Any
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Computed,
     Date,
@@ -360,6 +361,11 @@ class BidDraft(Base):
     created_by_run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("agent_runs.run_id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # A person's note; prices, results and citations in content stay as code built them
+    reviewer_note: Mapped[str | None] = mapped_column(Text)
+    updated_by: Mapped[str | None] = mapped_column(
+        ForeignKey("users.username", name="fk_bid_drafts_updated_by")
+    )
 
 
 class RfqDraft(Base):
@@ -388,6 +394,9 @@ class RfqDraft(Base):
     created_by_run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("agent_runs.run_id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_by: Mapped[str | None] = mapped_column(
+        ForeignKey("users.username", name="fk_rfq_drafts_updated_by")
+    )
 
 
 class Approval(Base):
@@ -404,7 +413,31 @@ class Approval(Base):
     rfq_draft_id: Mapped[int | None] = mapped_column(ForeignKey("rfq_drafts.rfq_id"))
     draft_version: Mapped[int] = mapped_column(Integer)
     decision: Mapped[str] = mapped_column(Text)
-    # Signed-in user id; becomes a foreign key to users in Stage 7
-    decided_by: Mapped[str] = mapped_column(Text)
+    # The signed-in user who decided
+    decided_by: Mapped[str] = mapped_column(ForeignKey("users.username", name="fk_approvals_decided_by"))
     decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     comment: Mapped[str | None] = mapped_column(Text)
+
+
+class User(Base):
+    """A person who can sign in and decide drafts. Created with `procurement user add`."""
+
+    __tablename__ = "users"
+    __table_args__ = (CheckConstraint("username ~ '^[a-z0-9][a-z0-9._-]{1,39}$'", name="ck_users_username"),)
+
+    username: Mapped[str] = mapped_column(Text, primary_key=True)
+    display_name: Mapped[str] = mapped_column(Text)
+    password_hash: Mapped[str] = mapped_column(Text)
+    is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Session(Base):
+    """A sign-in session. Only the SHA-256 of the token is stored."""
+
+    __tablename__ = "sessions"
+
+    token_hash: Mapped[str] = mapped_column(Text, primary_key=True)
+    username: Mapped[str] = mapped_column(ForeignKey("users.username", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

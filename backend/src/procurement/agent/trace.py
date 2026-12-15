@@ -24,13 +24,35 @@ class Tracer:
     def __init__(self, engine: Engine):
         self.engine = engine
 
-    def start(self, tender_id: str, item_id: str | None, model: str) -> uuid.UUID:
+    def start(
+        self, tender_id: str, item_id: str | None, model: str, *, run_id: uuid.UUID | None = None
+    ) -> uuid.UUID:
+        values = {"tender_id": tender_id, "item_id": item_id, "model": model}
+        if run_id is not None:
+            values["run_id"] = run_id
         with self.engine.begin() as conn:
             return conn.execute(
-                m.AgentRun.__table__.insert()
-                .values(tender_id=tender_id, item_id=item_id, model=model)
-                .returning(m.AgentRun.run_id)
+                m.AgentRun.__table__.insert().values(**values).returning(m.AgentRun.run_id)
             ).scalar_one()
+
+    def fail_unstarted(
+        self, run_id: uuid.UUID, tender_id: str, item_id: str | None, model: str, error: str
+    ) -> None:
+        """Record a run that failed before its loop began (for example, MCP unreachable)."""
+        with self.engine.begin() as conn:
+            exists = conn.execute(select(m.AgentRun.run_id).where(m.AgentRun.run_id == run_id)).first()
+            if exists is None:
+                conn.execute(
+                    m.AgentRun.__table__.insert().values(
+                        run_id=run_id,
+                        tender_id=tender_id,
+                        item_id=item_id,
+                        model=model,
+                        status="failed",
+                        finished_at=datetime.now(UTC),
+                        error=error,
+                    )
+                )
 
     def step(
         self,

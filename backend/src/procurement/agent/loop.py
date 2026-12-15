@@ -113,11 +113,19 @@ class Agent:
         self.price_in = settings.llm_input_price_per_mtok
         self.price_out = settings.llm_output_price_per_mtok
 
-    async def run_item(self, tender_id: str, item_id: str, *, allow_quote_rfq: bool = False) -> RunResult:
+    async def run_item(
+        self,
+        tender_id: str,
+        item_id: str,
+        *,
+        allow_quote_rfq: bool = False,
+        run_id: uuid.UUID | None = None,
+    ) -> RunResult:
+        """Run one item. `run_id` may be chosen by the caller, so a screen can follow the run."""
         listed = (await self.client.list_tools()).tools
         specs = tool_specs(listed)
         names = {s.name for s in specs}
-        run_id = self.tracer.start(tender_id, item_id, f"{self.llm.provider}/{self.llm.model}")
+        run_id = self.tracer.start(tender_id, item_id, f"{self.llm.provider}/{self.llm.model}", run_id=run_id)
         task = f"Tender {tender_id}, item {item_id}. Prepare this item only."
         if allow_quote_rfq:
             task += (

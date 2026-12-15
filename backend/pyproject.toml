@@ -5,16 +5,19 @@ description = "Procurement agent and MCP server on synthetic tender data"
 requires-python = ">=3.13"
 dependencies = [
     "alembic>=1.14",
+    "fastapi>=0.168",
     "google-genai>=3.9.0",
     "mcp>=2.3,<3",
     "pdfplumber>=0.11.11",
     "pgvector>=0.3",
     "psycopg[binary]>=3.2",
+    "pwdlib[argon2]>=0.4",
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
     "pyyaml>=6",
     "reportlab>=4.2",
     "sqlalchemy>=2.0.36",
+    "uvicorn>=0.57",
 ]
 
 [project.scripts]
@@ -22,6 +25,7 @@ procurement = "procurement.cli:main"
 
 [dependency-groups]
 dev = [
+    "httpx>=0.28",
     "pypdf>=5.1",
     "pytest>=8.3",
     "ruff>=0.8",

@@ -3,7 +3,9 @@
 Two login roles besides the owner:
 - pa_mcp (MCP server): reads data and inserts drafts. It cannot update drafts
   or touch approvals, so no MCP tool can approve anything.
-- pa_api (FastAPI): records approvals, updates draft status, writes traces.
+- pa_api (FastAPI): records approvals, decides drafts, edits only the fields a
+  person may edit, manages sign-in sessions and writes traces. It cannot change a
+  draft's prices, results or citations, or create users.
 """
 
 from pathlib import Path
@@ -33,6 +35,12 @@ DATA_TABLES = (
 )
 DRAFT_TABLES = ("bid_drafts", "rfq_drafts")
 TRACE_TABLES = ("agent_runs", "agent_steps")
+# Columns a signed-in person may change through FastAPI (decision 80). Any other
+# column of a draft (content, prices, documents, supplier) stays as code built it.
+API_EDITABLE = {
+    "bid_drafts": ("status", "reviewer_note", "updated_by", "updated_at"),
+    "rfq_drafts": ("status", "subject", "body", "updated_by", "updated_at"),
+}
 
 
 def owner_engine(settings: Settings, database: str | None = None) -> Engine:
@@ -99,8 +107,17 @@ def apply_grants(settings: Settings, database: str | None = None) -> None:
         sql.SQL("GRANT SELECT ON {} TO {}").format(
             tables(DATA_TABLES + DRAFT_TABLES + TRACE_TABLES + ("approvals",)), api
         ),
-        sql.SQL("GRANT INSERT, UPDATE ON {} TO {}").format(tables(DRAFT_TABLES + TRACE_TABLES), api),
+        sql.SQL("GRANT INSERT, UPDATE ON {} TO {}").format(tables(TRACE_TABLES), api),
+        *(
+            sql.SQL("GRANT UPDATE ({}) ON {} TO {}").format(
+                sql.SQL(", ").join(sql.Identifier(c) for c in cols), sql.Identifier(table), api
+            )
+            for table, cols in API_EDITABLE.items()
+        ),
         sql.SQL("GRANT INSERT ON approvals TO {}").format(api),
+        # Sign-in: read users, manage sessions. Users are created by the owner (CLI).
+        sql.SQL("GRANT SELECT ON users TO {}").format(api),
+        sql.SQL("GRANT SELECT, INSERT, DELETE ON sessions TO {}").format(api),
         sql.SQL("GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO {}, {}").format(mcp, api),
     ]
     with _connect(settings, database) as conn:

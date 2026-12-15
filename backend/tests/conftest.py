@@ -13,6 +13,9 @@ from procurement.seed.load import load_dataset
 
 SEED = 42
 TEST_DB = "procurement_test"
+# Test-only sign-in for the throwaway test database; never used elsewhere
+REVIEWER = "reviewer-1"
+REVIEWER_PASSWORD = "test-password-not-secret"
 
 
 @dataclass
@@ -83,3 +86,19 @@ def clean_workflow(db: Engine):
     with db.begin() as conn:
         for table in ("approvals", "bid_drafts", "rfq_drafts", "agent_steps", "agent_runs"):
             conn.execute(text(f"DELETE FROM {table}"))
+
+
+@pytest.fixture(scope="session")
+def reviewer(db: Engine) -> str:
+    """A user in the test database, for approvals and sign-in."""
+    from procurement.api.auth import password_hash
+
+    with db.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO users (username, display_name, password_hash) "
+                "VALUES (:u, 'Reviewer One', :h) ON CONFLICT (username) DO NOTHING"
+            ),
+            {"u": REVIEWER, "h": password_hash.hash(REVIEWER_PASSWORD)},
+        )
+    return REVIEWER

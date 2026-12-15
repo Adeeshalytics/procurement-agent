@@ -60,6 +60,16 @@ class Settings(BaseSettings):
     # Basis for the item's minimum shelf life: "remaining" (strict, default) or "total"
     shelf_life_min_basis: Literal["remaining", "total"] = "remaining"
 
+    # Web app and API (Stage 7)
+    session_hours: int = 12
+    cookie_secure: bool = False  # set true when the site is served over HTTPS
+    # Origins allowed to send state-changing requests (JSON list in .env)
+    web_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
+    # MCP server the API's agent runs use; empty runs the server in-process
+    mcp_url: str = ""
+    login_max_failures: int = 5  # per username within login_lockout_minutes
+    login_lockout_minutes: int = 15
+
     # Paths
     data_dir: Path = REPO_ROOT / "data"
 

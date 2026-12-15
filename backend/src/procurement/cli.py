@@ -225,6 +225,65 @@ def cmd_eval(args) -> int:
     return 0
 
 
+def _read_password(args) -> str:
+    import getpass
+    import os
+
+    if args.password_env:
+        password = os.environ.get(args.password_env, "")
+        if not password:
+            raise SystemExit(f"{args.password_env} is not set")
+        return password
+    first = getpass.getpass("Password (at least 12 characters): ")
+    if first != getpass.getpass("Repeat it: "):
+        raise SystemExit("The passwords do not match.")
+    return first
+
+
+def cmd_user(args) -> int:
+    from sqlalchemy.exc import IntegrityError
+
+    from procurement.api import auth
+
+    engine = owner_engine(get_settings())
+    try:
+        if args.user_command == "list":
+            for u in auth.list_users(engine):
+                state = "active" if u.is_active else "disabled"
+                print(f"{u.username:<20} {u.display_name:<30} {state:<9} {u.created_at:%Y-%m-%d}")
+            return 0
+        if args.user_command == "add":
+            try:
+                auth.add_user(engine, args.username, args.name or args.username, _read_password(args))
+            except IntegrityError:
+                print(f"Could not add {args.username}: the name is taken or not allowed (a-z, 0-9, . _ -).")
+                return 1
+            except ValueError as exc:
+                print(f"Could not add {args.username}: {exc}.")
+                return 1
+            print(f"Added {args.username}.")
+            return 0
+        if args.user_command == "password":
+            try:
+                done = auth.set_password(engine, args.username, _read_password(args))
+            except ValueError as exc:
+                print(f"Not changed: {exc}.")
+                return 1
+        else:
+            done = auth.set_active(engine, args.username, args.user_command == "enable")
+        print(f"Done for {args.username}." if done else f"No user {args.username}.")
+        return 0 if done else 1
+    finally:
+        engine.dispose()
+
+
+def cmd_api(args) -> int:
+    import uvicorn
+
+    uvicorn.run("procurement.api.app:create_app", factory=True, host=args.host, port=args.port)
+    return 0
+
+
 def cmd_seed(args) -> int:
     cmd_migrate(args)
     args.out = None
@@ -307,6 +366,23 @@ def main(argv: list[str] | None = None) -> int:
     ep = evsub.add_parser("report", help="summarize a saved run, or compare two")
     ep.add_argument("files", nargs="+", help="one results file, or two to compare")
 
+    us = sub.add_parser("user", help="manage the people who can sign in to the web app")
+    ussub = us.add_subparsers(dest="user_command", required=True)
+    ussub.add_parser("list", help="list users")
+    ua = ussub.add_parser("add", help="add a user (asks for the password)")
+    ua.add_argument("username")
+    ua.add_argument("--name", help="display name")
+    ua.add_argument("--password-env", help="read the password from this environment variable instead")
+    upw = ussub.add_parser("password", help="set a new password; signs the user out everywhere")
+    upw.add_argument("username")
+    upw.add_argument("--password-env", help="read the password from this environment variable instead")
+    for name, text in (("disable", "stop a user signing in"), ("enable", "let a user sign in again")):
+        ussub.add_parser(name, help=text).add_argument("username")
+
+    api = sub.add_parser("api", help="run the FastAPI server for the web app")
+    api.add_argument("--host", default="127.0.0.1")
+    api.add_argument("--port", type=int, default=8000)
+
     s = sub.add_parser("seed", help="migrate, generate, parse, load and embed in one step")
     s.add_argument("--seed", type=int, default=42)
     s.add_argument("--source", choices=("parsed", "truth"), default="parsed")
@@ -324,12 +400,14 @@ def main(argv: list[str] | None = None) -> int:
         "mcp": cmd_mcp,
         "agent": cmd_agent,
         "eval": cmd_eval,
+        "user": cmd_user,
+        "api": cmd_api,
     }
     if args.command in handlers:
         result = handlers[args.command](args)
         if args.command == "parse":
             return 0 if result["summary"]["passed"] else 1
-        return result if args.command in ("check", "agent", "eval") else 0
+        return result if args.command in ("check", "agent", "eval", "user") else 0
     return cmd_seed(args)
 
 
