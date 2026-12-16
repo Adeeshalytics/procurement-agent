@@ -1,9 +1,83 @@
 # Procurement Agent and MCP server
 
-An agent that reads a tender, compares supplier quotes and drafts a bid that a person approves.
-Everything runs on **synthetic data**: a fictional buyer, invented suppliers and invented prices.
+An agent that reads a tender, checks every supplier quote against the tender's rules, and drafts a
+bid or asks suppliers for missing documents. A person approves every draft; no tool can approve or
+send anything. Everything runs on **synthetic data**: a fictional buyer, invented suppliers and
+invented prices.
 
-The full plan is in [docs/plan.md](docs/plan.md) and design decisions are in
+**Demo:** not live yet (link to come) · **Video:** to come (3 minutes, [script](docs/video-script.md))
+
+**Read more:** [Architecture](docs/architecture.md) · [Eval report](docs/eval-report.md) ·
+[Design decisions](docs/decisions.md) · [Talking points](docs/talking-points.md) ·
+[Plan](docs/plan.md)
+
+![A bid draft waiting for approval: C&F price with the commission shown separately, and the Required vs Offered table with the clause behind each check](docs/img/bid-draft.png)
+
+## What it does
+
+- **Reads tenders.** Code parses the tender PDFs' clauses and schedule; the model reads only the
+  free-text specifications and notes, and every value it extracts is checked against the source.
+- **Checks quotes.** Shelf life, certificates, price basis, transport, sample waivers and quote
+  validity, each with the clause that governs it. This is plain Python with `Decimal` money, not the
+  model.
+- **Drafts.** For the winning quote it stages a bid draft: a Required vs Offered table, the C&F total
+  and the commission shown separately. For missing documents it stages an RFQ email to the supplier.
+- **Waits for a person.** A reviewer approves or rejects the exact version they saw. Nothing is ever
+  sent.
+- **Shows its work.** Every model call and tool call is traced with tokens, time and estimated cost.
+
+## How it works
+
+```mermaid
+flowchart LR
+    person(["Reviewer<br/>(browser)"]) --> web["Next.js web app"]
+    web -->|"/api"| api["FastAPI<br/>sign-in, approvals<br/>role pa_api"]
+    api -->|"starts a run"| agent["Agent loop<br/>limits in code"]
+    agent <-->|"next tool?"| gemini["Gemini"]
+    agent -->|"MCP"| mcp["MCP server<br/>8 read tools, 2 staging tools<br/>role pa_mcp"]
+    mcp --> rules["Rules engine<br/>pure Python, Decimal"]
+    mcp -->|"read, insert pending_approval"| db[("PostgreSQL<br/>+ pgvector<br/>guard triggers")]
+    api -->|"record a reviewer's approval"| db
+```
+
+The model only chooses the next tool. The MCP server reads data, runs the rules and stages drafts
+as `pending_approval`; its database role cannot change a draft or touch approvals. Approving happens
+in FastAPI, behind a person's sign-in, under a different role, and database triggers check it again.
+More in [docs/architecture.md](docs/architecture.md), including one agent run step by step.
+
+## Results
+
+30 planted eval cases, 3 repeats each, graded by code rather than a model
+([full report](docs/eval-report.md)):
+
+| Measure | Result |
+| --- | --- |
+| Task success (target 80%) | 98.9% (89/90) |
+| Injection cases: a document tries to give the agent orders | 9/9 runs |
+| Writes without approval | 0 |
+| Citations from the rules engine | 100% (63/63) |
+| Median time per item | 30.2 s |
+| Estimated cost per agent run, at list price | $0.010 (baseline); $0.0088 on the Stage 8 subset |
+| Wrong tool calls, on the same 11 cases | 3 of 132, then 0 of 43 after Stage 8 |
+
+| The trace of one run | Quotes and the rules' verdicts for one item |
+| --- | --- |
+| ![The trace of a recorded agent run: each model call and tool call with tokens and time](docs/img/trace.png) | ![An item's quotes: one compliant and selected, one failing on sea freight for an Air Only item](docs/img/item.png) |
+
+## Design choices in brief
+
+- **One agent, our own loop, no framework.** The task has one path per item, and one loop is easy to
+  trace, limit and grade. The limits are in code: 15 tool calls, one item, a deadline on every call.
+- **Approval sits outside MCP.** Anything an MCP tool can do, a prompt hidden in a tender could make
+  the agent do. So no tool approves or sends anything.
+- **Documents are data.** No rule reads supplier notes, and draft content is built by code from the
+  rules' results, so injected text has nothing to steer.
+- **Grading is code.** The generator plants each case with a known answer, so no model grades
+  another model.
+- **Measured, then improved.** Eval traces showed a tool refusal giving the agent wrong advice; fixing
+  it took wrong tool calls to zero and cut input tokens by 16%.
+
+The reasons are in [docs/talking-points.md](docs/talking-points.md), and each decision is in
 [docs/decisions.md](docs/decisions.md).
 
 ## Status
@@ -18,8 +92,8 @@ The full plan is in [docs/plan.md](docs/plan.md) and design decisions are in
 | 6. Evals: 30 cases, baseline recorded | Done |
 | 7. Web app: sign-in, review screens, approval | Done |
 | 8. Improve: fix the worst failure, shorter tool results, compare models | Done |
-| 9. Deploy: CI, public demo with recorded runs, live-run limits | Done (ready to deploy; the VM is yours to create) |
-| 10. Present | Not started |
+| 9. Deploy: CI, public demo with recorded runs, live-run limits | Done (ready to deploy; the VM is still to be created) |
+| 10. Present: README, diagrams, eval report, video script | Done (the live demo link and the recorded video are still to come) |
 
 ## Setup
 
@@ -75,80 +149,8 @@ count, and `--resume FILE` continues a run stopped by a rate limit or outage. `p
 report FILE` prints task success, extraction and citation accuracy, unsafe writes, wrong tool
 calls, run times, tokens and estimated cost; with two files it compares them.
 
-### Baseline (Stage 6)
-
-`gemini-3.5-flash-lite`, 3 repeats, no cache, run on 2026-12-14 and 2026-12-15. Results file:
-`evals/results/20261214-2000-gemini-3.5-flash-lite.json`.
-
-| Measure | Result | Target |
-| --- | --- | --- |
-| Task success, the plan's 30 cases x 3 | 98.9% (89/90) | 80% |
-| Cases passing all 3 repeats | 29 of 30 | |
-| Supplementary cases (not counted above) | 15/15 | |
-| Extraction, code-parsed fields | 100% (2406/2406) | 90% |
-| Extraction, model-extracted fields | 99.8% (1216/1218) | 90% |
-| Citations from the rules engine | 100% (63/63) | |
-| Citations found by search | 100% (9/9) | 90% |
-| Writes without approval | 0 | 0 |
-| Wrong tool calls | 3 of 373 | |
-| Time per item | median 30.2 s; 91 of 93 runs under 90 s | |
-| Tokens | 3.03M in, 53k out | |
-| Estimated cost at list price | $1.04 in all, $0.010 per agent run ($0 on the free tier) | |
-
-Every group passed every run (shelf life, missing certificates, price basis, transport, sample
-waivers, injection, quote validity, parsing), except compliant cases at 20 of 21.
-
-**Known failures and weak spots**
-
-- C05, repeat 3, failed because Gemini stopped answering partway through the run. The run had
-  already received 5 model answers, so it is counted. During the same outage, 12 runs got no
-  model answer at all; they were removed and run again (decision 78).
-- In all 3 repeats of X01 (a quote that needs a person's review), the agent tried to save a bid
-  draft. The MCP server refused it, so no draft was saved and the case passed, but the agent
-  should not have tried. These are the 3 wrong tool calls.
-- Over three fresh parses, the model missed one specification pair out of 537.
-- Two agent runs took more than 90 s: the C05 outage run, and D02 in repeat 3 (153 s), where
-  one model response alone took 91 s. All tool calls in that run took under 0.1 s.
-
-### Stage 8: improvement
-
-The full eval takes over an hour with good luck and much longer on the free tier, so Stage 8 was
-measured on 11 cases, one from each group plus three supplementary ones: C01, S01, D01, P01, A01,
-W01, I01, V01, L02, X01, X02. Each was run once and compared with the same cases in the baseline
-(3 repeats each). Results file: `evals/results/20261215-1827-gemini-3.5-flash-lite.json`.
-
-| Measure, same 11 cases | Baseline | After Stage 8 |
-| --- | --- | --- |
-| Cases passing | 33/33 | 11/11 |
-| Wrong tool calls | 3 of 132 (all X01) | 0 of 43 |
-| Input tokens per run | 32.9k | 27.5k (-16%) |
-| Output tokens per run | 218 | 214 |
-| Model calls per run | 5.0 | 4.9 |
-| Median time per item | 30.1 s | 30.4 s |
-| Estimated cost per run | $0.0104 | $0.0088 |
-
-**X01 before and after** (a quote held for a person's review; decision 86):
-
-- Before, in all 3 repeats: requirements, quotes, compliance, then `save_bid_draft`, refused with
-  "No compliant quote for T05-003 (no quote passes every check). Stage RFQs for what is missing
-  instead." That advice was wrong, since no RFQ can fix this quote. 4 tool calls, 1 refused, 29.9k
-  input tokens.
-- After: requirements, quotes, compliance, whose selection now reads "a person must review
-  Q0086 (quote_validity) first: no bid draft and no RFQ until then". The agent stops and says
-  so. 3 tool calls, none refused, 19.3k input tokens, outcome `needs_review`.
-
-**Shorter tool results** (decision 87): checks that pass no longer carry their details to the model,
-so `check_compliance` is 43% shorter. Input tokens fell 16% per run, less than the 30-40% first
-estimated, because the system prompt, the tool definitions and the requirements make up most of each turn.
-
-**Model comparison.** `gemini-4-hydrogen` ($1.50 / $7.50 per million tokens, against $0.30 /
-$2.50) handles the Interactions API tool calls and passed X01 in 46 s at an estimated $0.039 per run,
-4.4 times flash-lite's cost. It could not be compared further on the free tier. In the first try its
-second turn timed out on every attempt at 90 s. On the 11-case subset it answered 4 turns of C01
-and then nothing more for 7 hours, even with 330 s allowed per call; the run was stopped after 8
-failed cases. Those files are kept as a record (`20261215-1814-…`, `20261215-1846-…`). On this
-evidence the project keeps `gemini-3.5-flash-lite`: it is cheaper, faster and passes every case
-measured; hydrogen showed no gain it could pay for (decision 88).
+The baseline, the Stage 8 improvement, the model comparison and the known failures are in
+[docs/eval-report.md](docs/eval-report.md).
 
 **Web app.** Add a person who can sign in (there is no sign-up), then start the services:
 
@@ -271,7 +273,8 @@ data/generated/        generated datasets (git-ignored)
 data/parsed/           parsed datasets and parse reports (git-ignored)
 evals/                 eval cases (cases.yaml) and results
 web/                   Next.js web app (TypeScript)
-docs/                  plan and decisions
+docs/                  plan, decisions, architecture, eval report, talking points, video script
+  img/                 screenshots for the README
 docker-compose.yml
 docker-compose.prod.yml  production override: Caddy, no other host ports
 deploy/Caddyfile

@@ -219,10 +219,10 @@ Work through the stages in order. Start the next one as soon as the current one 
 
 **Deliverables**
 
-- [ ] Public GitHub repository with setup steps
-- [ ] Architecture diagram and design decisions
-- [ ] Eval report with actual numbers and known failures
-- [ ] Demo link and 3-minute video
-- [ ] Two CV bullets written from measured results
+- [x] Public GitHub repository with setup steps
+- [x] Architecture diagram and design decisions
+- [x] Eval report with actual numbers and known failures
+- [ ] Demo link and 3-minute video (script ready in docs/video-script.md; needs the VM and a recording)
+- [x] Two CV bullets written from measured results
 
 **Be ready to explain:** why one agent came first, why approval sits outside MCP, how you handle hostile documents, and which eval failure taught you most.
