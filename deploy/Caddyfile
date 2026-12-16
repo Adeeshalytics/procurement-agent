@@ -1,0 +1,22 @@
+# The public demo. SITE_ADDRESS is a hostname (HTTPS from Let's Encrypt), or http://localhost
+# for a local check. Everything goes to the Next.js server, which forwards /api to FastAPI.
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		# A demo with synthetic data: keep it out of search results
+		X-Robots-Tag "noindex, nofollow"
+		-Server
+	}
+
+	request_body {
+		max_size 1MB
+	}
+
+	reverse_proxy web:3000
+}

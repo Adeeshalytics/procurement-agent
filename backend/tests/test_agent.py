@@ -433,3 +433,44 @@ def test_compact_requirements_keep_governing_clauses_whole():
         "citation": governing["citation"],
     }
     assert for_agent("get_supplier_quotes", payload) is payload
+
+
+def test_recorded_runs_export_and_load_once(server, api_engine, db, settings, cases):
+    """Decision 90: a recorded run comes back marked, its draft pending; loading twice adds nothing."""
+    from procurement.demo import export_runs, load_runs
+
+    c01 = cases["C01"]
+    ids = {"tender_id": c01.tender_id, "item_id": c01.item_id}
+    agent, _ = script(
+        scripted_turn([("check_compliance", ids)]),
+        scripted_turn([("save_bid_draft", {**ids, "quote_id": c01.expected["quote_id"]})]),
+        scripted_turn(text="Saved the draft."),
+    )
+    r = run(server, api_engine, settings, agent, c01.tender_id, c01.item_id)
+    doc = export_runs(db, [r.run_id], {c01.item_id: "C01"})
+    json.dumps(doc)  # plain JSON
+    [entry] = doc["runs"]
+    assert (
+        entry["note"] == "C01"
+        and len(entry["bid_drafts"]) == 1
+        and len(entry["steps"]) == len(steps(api_engine, r.run_id))
+    )
+    assert "draft_id" not in entry["bid_drafts"][0] and "status" not in entry["bid_drafts"][0]
+    with db.begin() as conn:
+        for table in ("bid_drafts", "agent_steps", "agent_runs"):
+            conn.execute(text(f"DELETE FROM {table}"))
+
+    assert load_runs(db, doc) == {
+        "runs": 1,
+        "steps": len(entry["steps"]),
+        "bid_drafts": 1,
+        "rfqs": 0,
+        "skipped_runs": 0,
+        "skipped_rfqs": 0,
+    }
+    with db.connect() as conn:
+        run_row = conn.execute(text("SELECT recorded, status, cost_usd FROM agent_runs")).one()
+        draft = conn.execute(text("SELECT status, version, created_by_run_id FROM bid_drafts")).one()
+    assert run_row.recorded is True and run_row.status == "succeeded"
+    assert (draft.status, draft.version, draft.created_by_run_id) == ("pending_approval", 1, r.run_id)
+    assert load_runs(db, doc)["skipped_runs"] == 1

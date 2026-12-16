@@ -311,6 +311,26 @@ def cmd_seed(args) -> int:
     return 0 if ok else 1
 
 
+def cmd_demo(args) -> int:
+    from procurement import demo
+
+    settings = get_settings()
+    if args.demo_command == "record":
+        path = demo.record(settings, Path(args.out) if args.out else demo.DEMO_FILE)
+        print(f"Saved {path}")
+        return 0
+    from procurement.db.admin import owner_engine
+
+    doc = json.loads(Path(args.file or demo.DEMO_FILE).read_text(encoding="utf-8"))
+    engine = owner_engine(settings)
+    try:
+        added = demo.load_runs(engine, doc)
+    finally:
+        engine.dispose()
+    print(", ".join(f"{k} {v}" for k, v in added.items()))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     parser = argparse.ArgumentParser(prog="procurement")
@@ -383,6 +403,15 @@ def main(argv: list[str] | None = None) -> int:
     api.add_argument("--host", default="127.0.0.1")
     api.add_argument("--port", type=int, default=8000)
 
+    dm = sub.add_parser("demo", help="record runs for the public demo, or load the recording")
+    dmsub = dm.add_subparsers(dest="demo_command", required=True)
+    dmsub.add_parser(
+        "record", help="run the agent on the demo items (model calls) and save the runs"
+    ).add_argument("--out", help="output file (default: backend/demo/recorded_runs.json)")
+    dmsub.add_parser("load", help="load the recorded runs into the database (as the owner)").add_argument(
+        "--file", help="recording to load (default: backend/demo/recorded_runs.json)"
+    )
+
     s = sub.add_parser("seed", help="migrate, generate, parse, load and embed in one step")
     s.add_argument("--seed", type=int, default=42)
     s.add_argument("--source", choices=("parsed", "truth"), default="parsed")
@@ -401,13 +430,14 @@ def main(argv: list[str] | None = None) -> int:
         "agent": cmd_agent,
         "eval": cmd_eval,
         "user": cmd_user,
+        "demo": cmd_demo,
         "api": cmd_api,
     }
     if args.command in handlers:
         result = handlers[args.command](args)
         if args.command == "parse":
             return 0 if result["summary"]["passed"] else 1
-        return result if args.command in ("check", "agent", "eval", "user") else 0
+        return result if args.command in ("check", "agent", "eval", "user", "demo") else 0
     return cmd_seed(args)
 
 

@@ -327,6 +327,7 @@ class AgentRun(Base):
     output_tokens: Mapped[int] = mapped_column(Integer, server_default="0")
     cost_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), server_default="0")
     error: Mapped[str | None] = mapped_column(Text)
+    recorded: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))  # loaded from a recording
 
 
 class AgentStep(Base):
@@ -423,13 +424,18 @@ class User(Base):
     """A person who can sign in and decide drafts. Created with `procurement user add`."""
 
     __tablename__ = "users"
-    __table_args__ = (CheckConstraint("username ~ '^[a-z0-9][a-z0-9._-]{1,39}$'", name="ck_users_username"),)
+    __table_args__ = (
+        CheckConstraint("username ~ '^[a-z0-9][a-z0-9._-]{1,39}$'", name="ck_users_username"),
+        CheckConstraint("role IN ('reviewer', 'visitor')", name="ck_users_role"),
+    )
 
     username: Mapped[str] = mapped_column(Text, primary_key=True)
     display_name: Mapped[str] = mapped_column(Text)
     password_hash: Mapped[str] = mapped_column(Text)
     is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # 'reviewer' decides and edits; 'visitor' (the built-in read-only account) only reads
+    role: Mapped[str] = mapped_column(Text, server_default="reviewer")
 
 
 class Session(Base):
@@ -441,3 +447,18 @@ class Session(Base):
     username: Mapped[str] = mapped_column(ForeignKey("users.username", ondelete="CASCADE"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class LiveRun(Base):
+    """An agent run started from the web, kept for the rate limits (decision 91)."""
+
+    __tablename__ = "live_runs"
+
+    run_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    item_id: Mapped[str] = mapped_column(ForeignKey("tender_items.item_id"))
+    requested_by: Mapped[str] = mapped_column(ForeignKey("users.username"))
+    session_hash: Mapped[str] = mapped_column(Text)
+    client_ip: Mapped[str] = mapped_column(Text)
+    requested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )

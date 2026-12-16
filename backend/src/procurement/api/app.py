@@ -6,6 +6,11 @@ prices, compliance results and citations cannot be changed through it.
 
 Every route but sign-in and health needs a signed-in user. State-changing requests from
 another origin are refused, on top of the SameSite=Strict session cookie.
+
+Public demo (Stage 9): the sign-in page can open a read-only visitor session. Visitors read
+everything, including recorded runs, but cannot decide or edit (here and in the database,
+decision 89). Live runs are limited per visitor, per day and by a monthly spending cap
+(decision 91).
 """
 
 from __future__ import annotations
@@ -14,18 +19,18 @@ import asyncio
 import logging
 import uuid
 from contextlib import asynccontextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, StringConstraints
-from sqlalchemy import Engine, create_engine, insert, select, text, update
+from sqlalchemy import Engine, create_engine, func, insert, or_, select, text, update
 from sqlalchemy.exc import DBAPIError
 
 from procurement.api import auth
-from procurement.api.auth import User
+from procurement.api.auth import Reviewer, User
 from procurement.config import Settings, get_settings
 from procurement.db import models as m
 
@@ -121,6 +126,7 @@ def create_app(
     app.state.engine = engine
     app.state.settings = settings
     app.state.limiter = auth.LoginLimiter(settings.login_max_failures, settings.login_lockout_minutes * 60)
+    app.state.visit_limiter = auth.LoginLimiter(settings.visitor_sessions_per_hour, 3600)
     app.state.run_task = None
     app.state.llm = llm
     app.state.mcp_server = mcp_server
@@ -138,6 +144,40 @@ def create_app(
     def health() -> dict:
         return {"ok": True}
 
+    def client_ip(request: Request) -> str:
+        """The visitor's address: the socket peer, or the entry that trusted proxies appended."""
+        peer = request.client.host if request.client else "unknown"
+        hops = settings.trusted_proxy_hops
+        if hops <= 0:
+            return peer
+        chain = [a.strip() for a in request.headers.get("x-forwarded-for", "").split(",") if a.strip()]
+        return chain[-hops] if len(chain) >= hops else peer
+
+    def set_session_cookie(response: Response, token: str) -> None:
+        response.set_cookie(
+            auth.COOKIE,
+            token,
+            max_age=settings.session_hours * 3600,
+            httponly=True,
+            samesite="strict",
+            secure=settings.cookie_secure,
+            path="/",
+        )
+
+    @app.post("/api/auth/visit")
+    def visit(request: Request, response: Response) -> dict:
+        """A read-only session for the public demo; no account needed."""
+        if not settings.demo_visitors:
+            raise HTTPException(404, "Visitor sessions are off.")
+        key = f"visit:{client_ip(request)}"
+        limiter: auth.LoginLimiter = app.state.visit_limiter
+        if limiter.blocked(key):
+            raise HTTPException(429, "Too many visitor sessions from this address. Try again later.")
+        limiter.failed(key)  # counts every visitor session opened from this address
+        token, _expires = auth.open_session(engine, auth.VISITOR, settings.session_hours)
+        set_session_cookie(response, token)
+        return {"username": auth.VISITOR, "display_name": "Visitor", "role": "visitor"}
+
     @app.post("/api/auth/login")
     def login(body: LoginBody, response: Response) -> dict:
         limiter: auth.LoginLimiter = app.state.limiter
@@ -149,16 +189,8 @@ def create_app(
             raise HTTPException(401, "Wrong username or password.")
         limiter.succeeded(body.username)
         token, _expires = auth.open_session(engine, user.username, settings.session_hours)
-        response.set_cookie(
-            auth.COOKIE,
-            token,
-            max_age=settings.session_hours * 3600,
-            httponly=True,
-            samesite="strict",
-            secure=settings.cookie_secure,
-            path="/",
-        )
-        return {"username": user.username, "display_name": user.display_name}
+        set_session_cookie(response, token)
+        return {"username": user.username, "display_name": user.display_name, "role": user.role}
 
     @app.post("/api/auth/logout")
     def logout(request: Request, response: Response) -> dict:
@@ -170,7 +202,7 @@ def create_app(
 
     @app.get("/api/auth/me")
     def me(user: User) -> dict:
-        return {"username": user.username, "display_name": user.display_name}
+        return {"username": user.username, "display_name": user.display_name, "role": user.role}
 
     # ------------------------------------------------------------ reading
 
@@ -473,35 +505,89 @@ def create_app(
         return {"id": draft_id, "status": new.status, "version": new.version}
 
     @app.post("/api/bid-drafts/{draft_id}/decision")
-    def decide_bid_draft(draft_id: int, body: Decision, user: User) -> dict:
+    def decide_bid_draft(draft_id: int, body: Decision, user: Reviewer) -> dict:
         return _decide("bid-drafts", draft_id, body, user)
 
     @app.post("/api/rfqs/{rfq_id}/decision")
-    def decide_rfq(rfq_id: int, body: Decision, user: User) -> dict:
+    def decide_rfq(rfq_id: int, body: Decision, user: Reviewer) -> dict:
         return _decide("rfqs", rfq_id, body, user)
 
     @app.patch("/api/bid-drafts/{draft_id}")
-    def edit_bid_draft(draft_id: int, body: BidDraftEdit, user: User) -> dict:
+    def edit_bid_draft(draft_id: int, body: BidDraftEdit, user: Reviewer) -> dict:
         return _edit(
             "bid-drafts", draft_id, body.version, {"reviewer_note": body.reviewer_note or None}, user
         )
 
     @app.patch("/api/rfqs/{rfq_id}")
-    def edit_rfq(rfq_id: int, body: RfqEdit, user: User) -> dict:
+    def edit_rfq(rfq_id: int, body: RfqEdit, user: Reviewer) -> dict:
         return _edit("rfqs", rfq_id, body.version, {"subject": body.subject, "body": body.body}, user)
 
     # ------------------------------------------------------------ agent runs
 
+    def allowance(user: auth.CurrentUser, ip: str) -> dict:
+        """What live runs are left: per visitor, for the site today, and under the monthly cap."""
+        with engine.connect() as conn:
+            day = conn.execute(
+                select(func.count())
+                .select_from(m.LiveRun)
+                .where(m.LiveRun.requested_at > func.now() - timedelta(hours=24))
+            ).scalar_one()
+            mine = conn.execute(
+                select(func.count())
+                .select_from(m.LiveRun)
+                .where(
+                    m.LiveRun.requested_at > func.now() - timedelta(hours=24),
+                    or_(m.LiveRun.session_hash == user.session_hash, m.LiveRun.client_ip == ip),
+                )
+            ).scalar_one()
+            spent = conn.execute(
+                select(func.coalesce(func.sum(m.AgentRun.cost_usd), 0)).where(
+                    m.AgentRun.recorded.is_(False),
+                    m.AgentRun.started_at >= func.date_trunc("month", func.now()),
+                )
+            ).scalar_one()
+        key_set = app.state.llm is not None or bool(settings.gemini_api_key.get_secret_value())
+        cap = settings.live_run_monthly_cap_usd
+        out = {
+            "enabled": key_set,
+            "left_today": max(settings.live_runs_per_day - day, 0),
+            "left_for_you": None
+            if not user.is_visitor
+            else max(settings.live_runs_per_visitor_per_day - mine, 0),
+            "spent_this_month_usd": Decimal(spent),
+            "monthly_cap_usd": cap,
+            "reason": None,
+        }
+        if not key_set:
+            out["reason"] = (
+                "No model key is configured, so live runs are off. The recorded runs still show every step."
+            )
+        elif Decimal(spent) >= cap:
+            out["reason"] = (
+                f"This month's live runs have reached the {cap} USD spending cap. "
+                "The recorded runs still show every step."
+            )
+        elif out["left_today"] == 0:
+            out["reason"] = "The site's live runs for the last 24 hours are used up. Try the recorded runs."
+        elif out["left_for_you"] == 0:
+            out["reason"] = (
+                f"Visitors may start {settings.live_runs_per_visitor_per_day} live runs a day, "
+                "and yours are used up. Try the recorded runs."
+            )
+        return out
+
+    @app.get("/api/live-runs/allowance")
+    def live_run_allowance(request: Request, user: User) -> dict:
+        return plain(allowance(user, client_ip(request)))
+
     @app.post("/api/items/{item_id}/runs", status_code=202)
-    async def start_run(item_id: str, user: User) -> dict:
+    async def start_run(item_id: str, request: Request, user: User) -> dict:
         if _run_active(app):
             raise HTTPException(409, "Another agent run is in progress. Wait for it to finish.")
-        if (
-            app.state.llm is None
-            and settings.llm_provider == "gemini"
-            and not settings.gemini_api_key.get_secret_value()
-        ):
-            raise HTTPException(503, "No model key is configured, so live runs are off.")
+        ip = client_ip(request)
+        left = allowance(user, ip)
+        if left["reason"]:
+            raise HTTPException(503 if not left["enabled"] else 429, left["reason"])
         with engine.connect() as conn:
             tender_id = conn.execute(
                 select(m.TenderItem.tender_id).where(m.TenderItem.item_id == item_id)
@@ -509,9 +595,44 @@ def create_app(
         if tender_id is None:
             raise HTTPException(404, f"No item {item_id}.")
         run_id = uuid.uuid4()
+        # Counted before the run starts, so a run that fails still counts (no await since the check)
+        with engine.begin() as conn:
+            conn.execute(
+                insert(m.LiveRun).values(
+                    run_id=run_id,
+                    item_id=item_id,
+                    requested_by=user.username,
+                    session_hash=user.session_hash,
+                    client_ip=ip,
+                )
+            )
         log.info("agent run %s for %s started by %s", run_id, item_id, user.username)
         app.state.run_task = asyncio.create_task(_run_agent(app, tender_id, item_id, run_id))
         return {"run_id": str(run_id)}
+
+    @app.get("/api/runs")
+    def list_runs(user: User) -> list[dict]:
+        """Every agent run, newest first; recorded runs are marked."""
+        with engine.connect() as conn:
+            return rows(
+                conn.execute(
+                    select(
+                        m.AgentRun.run_id,
+                        m.AgentRun.tender_id,
+                        m.AgentRun.item_id,
+                        m.AgentRun.model,
+                        m.AgentRun.status,
+                        m.AgentRun.started_at,
+                        m.AgentRun.finished_at,
+                        m.AgentRun.cost_usd,
+                        m.AgentRun.recorded,
+                        m.TenderItem.material_name,
+                    )
+                    .join(m.TenderItem, m.TenderItem.item_id == m.AgentRun.item_id, isouter=True)
+                    .order_by(m.AgentRun.recorded.desc(), m.AgentRun.started_at.desc())
+                    .limit(200)
+                )
+            )
 
     @app.get("/api/runs/{run_id}")
     def run(run_id: uuid.UUID, user: User) -> dict:

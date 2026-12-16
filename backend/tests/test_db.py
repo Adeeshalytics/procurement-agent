@@ -235,3 +235,22 @@ def test_parsed_dataset_loads_with_its_provenance(db, generated, tmp_path):
         assert amended == sum(1 for t in tenders for c in t.clauses if c.amends)
     finally:
         load_dataset(db, generated.dir, generated.dir.parent)  # restore ground truth for other tests
+
+
+@pytest.mark.usefixtures("clean_workflow")
+def test_the_visitor_account_cannot_decide_or_edit_even_through_the_api_role(mcp_engine, api_engine):
+    """Decision 89: the reviewer guard refuses the visitor, whatever the application does."""
+    with mcp_engine.begin() as conn:
+        draft_id = _new_bid_draft(conn)
+    with pytest.raises(DBAPIError, match="only an active reviewer"), api_engine.begin() as conn:
+        conn.execute(
+            insert(m.Approval).values(
+                bid_draft_id=draft_id, draft_version=1, decision="approved", decided_by="visitor"
+            )
+        )
+    with pytest.raises(DBAPIError, match="only an active reviewer"), api_engine.begin() as conn:
+        conn.execute(
+            update(m.BidDraft)
+            .where(m.BidDraft.draft_id == draft_id)
+            .values(reviewer_note="ok", updated_by="visitor")
+        )

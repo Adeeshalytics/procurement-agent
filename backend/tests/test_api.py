@@ -6,6 +6,7 @@ FakeLLM through an in-process MCP server; no model is called.
 """
 
 import time
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
@@ -40,8 +41,9 @@ def cases(generated):
 def make_client(settings: Settings, api_engine: Engine, service, reviewer):
     clients = []
 
-    def make(llm=None) -> TestClient:
-        app = create_app(settings, engine=api_engine, llm=llm or FakeLLM(), mcp_server=build_server(service))
+    def make(llm=None, **overrides) -> TestClient:
+        s = settings.model_copy(update=overrides) if overrides else settings
+        app = create_app(s, engine=api_engine, llm=llm or FakeLLM(), mcp_server=build_server(service))
         client = TestClient(app, headers={"Origin": ORIGIN})
         client.__enter__()
         clients.append(client)
@@ -97,6 +99,8 @@ def approvals(api_engine, column, draft_id):
         ("post", "/api/items/T01-001/runs"),
         ("get", "/api/runs/00000000-0000-0000-0000-000000000000"),
         ("get", "/api/auth/me"),
+        ("get", "/api/runs"),
+        ("get", "/api/live-runs/allowance"),
     ],
 )
 def test_every_route_needs_a_signed_in_user(make_client, method, path):
@@ -113,7 +117,7 @@ def test_sign_in_sets_a_strict_http_only_cookie_and_sign_out_ends_the_session(
     c = make_client()
     r = c.post("/api/auth/login", json={"username": "Reviewer-1 ", "password": REVIEWER_PASSWORD})
     assert r.status_code == 200
-    assert r.json() == {"username": reviewer, "display_name": "Reviewer One"}
+    assert r.json() == {"username": reviewer, "display_name": "Reviewer One", "role": "reviewer"}
     cookie = r.headers["set-cookie"].lower()
     assert "pa_session=" in cookie and "httponly" in cookie and "samesite=strict" in cookie
     assert c.get("/api/auth/me").json()["username"] == reviewer
@@ -305,3 +309,146 @@ def test_only_one_agent_run_at_a_time(client, cases):
         assert r.status_code == 409
     finally:
         client.app.state.run_task = None
+
+
+# ---------------------------------------------------------------- Stage 9: the public demo
+
+
+def quick_llm():
+    """A model that answers at once, so a live run finishes without calling a tool."""
+    return FakeLLM(agent=lambda history, tools: scripted_turn(text="Nothing to stage."))
+
+
+def visitor(make_client, **overrides) -> TestClient:
+    c = make_client(llm=quick_llm(), **overrides)
+    r = c.post("/api/auth/visit")
+    assert r.status_code == 200, r.text
+    assert r.json()["role"] == "visitor"
+    return c
+
+
+def finish(c: TestClient, run_id: str) -> dict:
+    deadline = time.monotonic() + 30
+    while True:
+        run = c.get(f"/api/runs/{run_id}").json()
+        if run["status"] not in ("starting", "running") or time.monotonic() > deadline:
+            return run
+        time.sleep(0.1)
+
+
+def test_a_visitor_reads_everything_but_cannot_decide_or_edit(make_client, api_engine, d01):
+    """Decision 89: visitors look around; the API and the database refuse their decisions and edits."""
+    v = visitor(make_client)
+    assert v.get("/api/auth/me").json()["role"] == "visitor"
+    assert v.get("/api/queue").status_code == 200
+    assert v.get(f"/api/bid-drafts/{d01.draft_id}").status_code == 200
+    assert v.get("/api/runs").status_code == 200
+    tries = [
+        v.post(f"/api/bid-drafts/{d01.draft_id}/decision", json={"version": 1, "decision": "approved"}),
+        v.post(
+            f"/api/rfqs/{d01.rfq_id}/decision", json={"version": 1, "decision": "rejected", "comment": "no"}
+        ),
+        v.patch(f"/api/bid-drafts/{d01.draft_id}", json={"version": 1, "reviewer_note": "looks fine"}),
+        v.patch(f"/api/rfqs/{d01.rfq_id}", json={"version": 1, "subject": "s", "body": "b"}),
+    ]
+    assert [r.status_code for r in tries] == [403, 403, 403, 403]
+    assert "Visitors can look" in tries[0].json()["detail"]
+    assert approvals(api_engine, "bid_draft_id", d01.draft_id) == []
+    with api_engine.connect() as conn:
+        assert conn.execute(
+            select(m.BidDraft.status, m.BidDraft.version).where(m.BidDraft.draft_id == d01.draft_id)
+        ).one() == ("pending_approval", 1)
+
+
+def test_nobody_can_sign_in_as_the_visitor_with_a_password(make_client):
+    r = make_client().post("/api/auth/login", json={"username": "visitor", "password": "!"})
+    assert r.status_code == 401
+
+
+def test_visitor_sessions_are_limited_per_address_and_can_be_turned_off(make_client):
+    c = make_client(visitor_sessions_per_hour=2)
+    assert [c.post("/api/auth/visit").status_code for _ in range(3)] == [200, 200, 429]
+    assert make_client(demo_visitors=False).post("/api/auth/visit").status_code == 404
+
+
+def test_a_visitor_gets_a_few_live_runs_a_day(make_client, cases):
+    item = cases["C01"].item_id
+    v = visitor(make_client, live_runs_per_visitor_per_day=1)
+    assert v.get("/api/live-runs/allowance").json()["left_for_you"] == 1
+    r = v.post(f"/api/items/{item}/runs")
+    assert r.status_code == 202
+    assert finish(v, r.json()["run_id"])["status"] == "succeeded"
+    again = v.post(f"/api/items/{item}/runs")
+    assert again.status_code == 429 and "used up" in again.json()["detail"]
+    # a new visitor session from the same address does not reset the count
+    fresh = visitor(make_client, live_runs_per_visitor_per_day=1)
+    assert fresh.post(f"/api/items/{item}/runs").status_code == 429
+    assert fresh.get("/api/live-runs/allowance").json()["left_for_you"] == 0
+
+
+def test_the_site_has_a_daily_limit_for_everyone(make_client, reviewer, cases):
+    item = cases["C01"].item_id
+    c = make_client(llm=quick_llm(), live_runs_per_day=1)
+    c.post("/api/auth/login", json={"username": reviewer, "password": REVIEWER_PASSWORD})
+    assert c.get("/api/live-runs/allowance").json()["left_for_you"] is None  # reviewers have no own limit
+    r = c.post(f"/api/items/{item}/runs")
+    assert r.status_code == 202
+    finish(c, r.json()["run_id"])
+    again = c.post(f"/api/items/{item}/runs")
+    assert again.status_code == 429 and "last 24 hours" in again.json()["detail"]
+
+
+def test_live_runs_stop_at_the_monthly_spending_cap(make_client, db, reviewer, cases):
+    """Recorded runs never count; this month's live runs do, until the cap."""
+    c01 = cases["C01"]
+    c = make_client(llm=quick_llm(), live_run_monthly_cap_usd=Decimal("1.00"))
+    c.post("/api/auth/login", json={"username": reviewer, "password": REVIEWER_PASSWORD})
+    with db.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO agent_runs (tender_id, item_id, model, status, cost_usd, recorded)"
+                " VALUES (:t, :i, 'test', 'succeeded', 50, true)"
+            ),
+            {"t": c01.tender_id, "i": c01.item_id},
+        )
+    allowed = c.get("/api/live-runs/allowance").json()
+    assert allowed["reason"] is None and allowed["spent_this_month_usd"] == "0"
+    with db.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO agent_runs (tender_id, item_id, model, status, cost_usd)"
+                " VALUES (:t, :i, 'test', 'succeeded', 0.60), (:t, :i, 'test', 'succeeded', 0.40)"
+            ),
+            {"t": c01.tender_id, "i": c01.item_id},
+        )
+    capped = c.get("/api/live-runs/allowance").json()
+    assert capped["spent_this_month_usd"] == "1.000000" and "spending cap" in capped["reason"]
+    r = c.post(f"/api/items/{c01.item_id}/runs")
+    assert r.status_code == 429 and "1.00 USD spending cap" in r.json()["detail"]
+
+
+def test_the_client_address_comes_from_trusted_proxies_only(make_client, api_engine, reviewer, cases):
+    """Only entries appended by trusted proxies count; anything further left is the client's own."""
+    c = make_client(llm=quick_llm(), trusted_proxy_hops=2)
+    c.post("/api/auth/login", json={"username": reviewer, "password": REVIEWER_PASSWORD})
+    spoofed = {"X-Forwarded-For": "6.6.6.6, 203.0.113.7, 172.18.0.5"}
+    r = c.post(f"/api/items/{cases['C01'].item_id}/runs", headers=spoofed)
+    assert r.status_code == 202
+    finish(c, r.json()["run_id"])
+    with api_engine.connect() as conn:
+        assert conn.execute(select(m.LiveRun.client_ip)).scalar_one() == "203.0.113.7"
+
+
+def test_runs_list_puts_recorded_runs_first(client, db, cases):
+    c01 = cases["C01"]
+    with db.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO agent_runs (tender_id, item_id, model, status, recorded) VALUES"
+                " (:t, :i, 'live', 'succeeded', false), (:t, :i, 'recorded', 'succeeded', true)"
+            ),
+            {"t": c01.tender_id, "i": c01.item_id},
+        )
+    runs = client.get("/api/runs").json()
+    assert [r["model"] for r in runs] == ["recorded", "live"]
+    assert runs[0]["recorded"] is True and runs[0]["material_name"]

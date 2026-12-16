@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useState } from "react";
 import { api, ApiError, type BidDraft } from "@/lib/api";
 import { useData } from "@/lib/useData";
+import { useMe } from "@/lib/useMe";
 import { Decision, History } from "@/components/Decision";
 import { Badge, Cites, ErrorBox, Loading, Page, Section, td, th, when } from "@/components/ui";
 
@@ -134,6 +135,7 @@ function NoteEditor({ draft, onSaved }: { draft: BidDraft; onSaved: () => void }
   const [note, setNote] = useState(draft.reviewer_note ?? "");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const { isVisitor } = useMe();
 
   async function saveNote() {
     setSaving(true);
@@ -150,6 +152,9 @@ function NoteEditor({ draft, onSaved }: { draft: BidDraft; onSaved: () => void }
     }
   }
 
+  if (isVisitor) {
+    return <p className="text-sm text-slate-600">{draft.reviewer_note || "No reviewer note."}</p>;
+  }
   return (
     <>
       <textarea

@@ -43,7 +43,29 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
 
 export type Status = "pending_approval" | "approved" | "rejected";
 
-export type Me = { username: string; display_name: string };
+export type Me = { username: string; display_name: string; role: "reviewer" | "visitor" };
+
+export type RunRow = {
+  run_id: string;
+  tender_id: string;
+  item_id: string | null;
+  material_name: string | null;
+  model: string;
+  status: string;
+  started_at: string;
+  finished_at: string | null;
+  cost_usd: string;
+  recorded: boolean;
+};
+
+export type Allowance = {
+  enabled: boolean;
+  left_today: number;
+  left_for_you: number | null;
+  spent_this_month_usd: string;
+  monthly_cap_usd: string;
+  reason: string | null;
+};
 
 export type TenderRow = {
   tender_id: string;
@@ -251,6 +273,7 @@ export type Run = {
   output_tokens?: number;
   cost_usd?: string;
   error?: string | null;
+  recorded?: boolean;
   steps: RunStep[];
   bid_drafts?: { draft_id: number; status: Status }[];
   rfqs?: { rfq_id: number; supplier_id: string; status: Status }[];

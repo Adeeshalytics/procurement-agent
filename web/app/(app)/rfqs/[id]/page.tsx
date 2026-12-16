@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useState } from "react";
 import { api, ApiError, type Rfq } from "@/lib/api";
 import { useData } from "@/lib/useData";
+import { useMe } from "@/lib/useMe";
 import { Decision, History } from "@/components/Decision";
 import { Badge, ErrorBox, Loading, Page, Section, when } from "@/components/ui";
 
@@ -52,6 +53,7 @@ function RfqEditor({ rfq, onSaved }: { rfq: Rfq; onSaved: () => void }) {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const changed = subject !== rfq.subject || body !== rfq.body;
+  const { isVisitor } = useMe();
 
   async function save() {
     setSaving(true);
@@ -76,6 +78,7 @@ function RfqEditor({ rfq, onSaved }: { rfq: Rfq; onSaved: () => void }) {
             id="subject"
             value={subject}
             onChange={(e) => setSubject(e.target.value)}
+            readOnly={isVisitor}
             maxLength={300}
             className="mb-3 w-full rounded border border-slate-300 px-3 py-2 text-sm"
           />
@@ -86,12 +89,13 @@ function RfqEditor({ rfq, onSaved }: { rfq: Rfq; onSaved: () => void }) {
             id="body"
             value={body}
             onChange={(e) => setBody(e.target.value)}
+            readOnly={isVisitor}
             rows={16}
             maxLength={10000}
             className="w-full rounded border border-slate-300 px-3 py-2 font-mono text-sm"
           />
           {saveError && <ErrorBox message={saveError} />}
-          <div className="mt-2 flex items-center gap-3">
+          <div className={isVisitor ? "hidden" : "mt-2 flex items-center gap-3"}>
             <button
               onClick={save}
               disabled={saving || !changed || !subject.trim() || !body.trim()}

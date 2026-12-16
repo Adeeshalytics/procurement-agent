@@ -1,0 +1,42 @@
+# Deploys the public demo by hand (Actions > Deploy > Run workflow), never on push.
+# Repository secrets, added by the owner:
+#   DEPLOY_HOST      the VM's address
+#   DEPLOY_USER      the SSH user on the VM
+#   DEPLOY_SSH_KEY   a private key whose public key is in that user's authorized_keys
+#   DEPLOY_KNOWN_HOSTS  the VM's host key line (ssh-keyscan -t ed25519 <host>), checked on connect
+#   DEPLOY_PATH      the repository's folder on the VM
+# The model key stays in the VM's .env; it is never stored in GitHub.
+name: Deploy
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    steps:
+      - name: Set up SSH
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Run the deploy script on the VM
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER_NAME: ${{ secrets.DEPLOY_USER }}
+          APP_PATH: ${{ secrets.DEPLOY_PATH }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes "$USER_NAME@$HOST" \
+            "cd \"$APP_PATH\" && scripts/deploy.sh"

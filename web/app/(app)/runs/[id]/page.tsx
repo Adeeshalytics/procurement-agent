@@ -62,7 +62,8 @@ export default function RunPage() {
     <Page
       title={
         <>
-          Agent run {data?.item_id ?? ""} {data && <Badge value={data.status} />}
+          Agent run {data?.item_id ?? ""} {data && <Badge value={data.status} />}{" "}
+          {data?.recorded && <span className="text-sm font-normal text-slate-500">recorded</span>}
         </>
       }
       back={data?.item_id ? { href: `/items/${data.item_id}`, label: data.item_id } : undefined}

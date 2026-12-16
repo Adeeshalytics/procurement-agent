@@ -37,9 +37,7 @@ def upgrade() -> None:
         sa.Column("name", sa.Text(), nullable=False),
         sa.Column("grade", sa.Text(), nullable=False),
         sa.Column("category", sa.Text(), nullable=False),
-        sa.Column(
-            "synonyms", postgresql.ARRAY(sa.Text()), server_default=sa.text("'{}'"), nullable=False
-        ),
+        sa.Column("synonyms", postgresql.ARRAY(sa.Text()), server_default=sa.text("'{}'"), nullable=False),
         sa.CheckConstraint(
             "category IN ('api', 'starch_maize', 'starch_pregelatinised', 'starch_other', 'lactose', 'excipient_other')",
             name="ck_materials_category",
@@ -93,9 +91,7 @@ def upgrade() -> None:
         sa.Column("reference_no", sa.Text(), nullable=False),
         sa.Column("issued_on", sa.Date(), nullable=False),
         sa.Column("expires_on", sa.Date(), nullable=True),
-        sa.CheckConstraint(
-            "cert_type <> 'MAF' OR supplier_id IS NOT NULL", name="ck_certificates_maf"
-        ),
+        sa.CheckConstraint("cert_type <> 'MAF' OR supplier_id IS NOT NULL", name="ck_certificates_maf"),
         sa.CheckConstraint(
             "cert_type IN ('MAF', 'GMP', 'COA', 'DMF', 'CEP', 'NON_GMO', 'FOOD_SAFETY', 'VETERINARY', 'HEALTH')",
             name="ck_certificates_type",
@@ -121,9 +117,7 @@ def upgrade() -> None:
         sa.Column("category", sa.Text(), nullable=False),
         sa.Column("document_type", sa.Text(), nullable=False),
         sa.Column("due_stage", sa.Text(), nullable=False),
-        sa.Column(
-            "bid_commitment_required", sa.Boolean(), server_default=sa.text("false"), nullable=False
-        ),
+        sa.Column("bid_commitment_required", sa.Boolean(), server_default=sa.text("false"), nullable=False),
         sa.Column(
             "condition",
             postgresql.JSONB(astext_type=sa.Text()),
@@ -140,18 +134,14 @@ def upgrade() -> None:
             "document_type IN ('MAF', 'GMP', 'COA', 'DMF', 'CEP', 'NON_GMO', 'FOOD_SAFETY', 'VETERINARY', 'HEALTH')",
             name="ck_doc_rules_type",
         ),
-        sa.CheckConstraint(
-            "due_stage IN ('bid', 'award', 'shipment')", name="ck_doc_rules_due_stage"
-        ),
+        sa.CheckConstraint("due_stage IN ('bid', 'award', 'shipment')", name="ck_doc_rules_due_stage"),
         sa.ForeignKeyConstraint(
             ["tender_id"],
             ["tenders.tender_id"],
         ),
         sa.PrimaryKeyConstraint("rule_id"),
     )
-    op.create_index(
-        op.f("ix_document_rules_tender_id"), "document_rules", ["tender_id"], unique=False
-    )
+    op.create_index(op.f("ix_document_rules_tender_id"), "document_rules", ["tender_id"], unique=False)
     op.create_table(
         "supply_history",
         sa.Column("history_id", sa.Text(), nullable=False),
@@ -162,9 +152,7 @@ def upgrade() -> None:
         sa.Column("delivered_on", sa.Date(), nullable=False),
         sa.Column("quantity_kg", sa.Numeric(precision=14, scale=3), nullable=False),
         sa.Column("outcome", sa.Text(), nullable=False),
-        sa.CheckConstraint(
-            "outcome IN ('satisfactory', 'complaint', 'rejected')", name="ck_history_outcome"
-        ),
+        sa.CheckConstraint("outcome IN ('satisfactory', 'complaint', 'rejected')", name="ck_history_outcome"),
         sa.ForeignKeyConstraint(
             ["manufacturer_id"],
             ["manufacturers.manufacturer_id"],
@@ -212,9 +200,7 @@ def upgrade() -> None:
         postgresql_ops={"embedding": "vector_cosine_ops"},
     )
     op.create_index("ix_chunks_tsv", "tender_chunks", ["tsv"], unique=False, postgresql_using="gin")
-    op.create_index(
-        op.f("ix_tender_chunks_tender_id"), "tender_chunks", ["tender_id"], unique=False
-    )
+    op.create_index(op.f("ix_tender_chunks_tender_id"), "tender_chunks", ["tender_id"], unique=False)
     op.create_table(
         "tender_items",
         sa.Column("item_id", sa.Text(), nullable=False),
@@ -236,9 +222,7 @@ def upgrade() -> None:
             "category IN ('api', 'starch_maize', 'starch_pregelatinised', 'starch_other', 'lactose', 'excipient_other')",
             name="ck_items_category",
         ),
-        sa.CheckConstraint(
-            "transport_mode IN ('air_only', 'unspecified')", name="ck_items_transport"
-        ),
+        sa.CheckConstraint("transport_mode IN ('air_only', 'unspecified')", name="ck_items_transport"),
         sa.CheckConstraint(
             "validation_status IN ('valid', 'needs_review')", name="ck_items_validation_status"
         ),
@@ -272,13 +256,9 @@ def upgrade() -> None:
         sa.Column("finished_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("input_tokens", sa.Integer(), server_default="0", nullable=False),
         sa.Column("output_tokens", sa.Integer(), server_default="0", nullable=False),
-        sa.Column(
-            "cost_usd", sa.Numeric(precision=12, scale=6), server_default="0", nullable=False
-        ),
+        sa.Column("cost_usd", sa.Numeric(precision=12, scale=6), server_default="0", nullable=False),
         sa.Column("error", sa.Text(), nullable=True),
-        sa.CheckConstraint(
-            "status IN ('running', 'succeeded', 'failed', 'stopped')", name="ck_runs_status"
-        ),
+        sa.CheckConstraint("status IN ('running', 'succeeded', 'failed', 'stopped')", name="ck_runs_status"),
         sa.ForeignKeyConstraint(
             ["item_id"],
             ["tender_items.item_id"],
@@ -514,9 +494,7 @@ def upgrade() -> None:
         ),
         sa.Column("comment", sa.Text(), nullable=True),
         sa.CheckConstraint("decision IN ('approved', 'rejected')", name="ck_approvals_decision"),
-        sa.CheckConstraint(
-            "num_nonnulls(bid_draft_id, rfq_draft_id) = 1", name="ck_approvals_target"
-        ),
+        sa.CheckConstraint("num_nonnulls(bid_draft_id, rfq_draft_id) = 1", name="ck_approvals_target"),
         sa.ForeignKeyConstraint(
             ["bid_draft_id"],
             ["bid_drafts.draft_id"],

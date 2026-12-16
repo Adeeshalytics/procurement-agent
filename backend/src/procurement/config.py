@@ -70,6 +70,13 @@ class Settings(BaseSettings):
     mcp_url: str = ""
     login_max_failures: int = 5  # per username within login_lockout_minutes
     login_lockout_minutes: int = 15
+    # Public demo (Stage 9, decisions 89-91)
+    demo_visitors: bool = True  # the sign-in page offers read-only "Look around" sessions
+    visitor_sessions_per_hour: int = 20  # per client address
+    live_runs_per_visitor_per_day: int = 3  # per visitor session or client address, rolling 24 h
+    live_runs_per_day: int = 30  # for the whole site, rolling 24 h
+    live_run_monthly_cap_usd: Decimal = Decimal("2.00")  # estimated cost of this month's runs
+    trusted_proxy_hops: int = 0  # proxies in front of the API that append to X-Forwarded-For
 
     # Paths
     data_dir: Path = REPO_ROOT / "data"

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
-import { api, ApiError, type ItemDetail } from "@/lib/api";
+import { api, ApiError, type Allowance, type ItemDetail } from "@/lib/api";
 import { useData } from "@/lib/useData";
 import { Badge, Cites, ErrorBox, Loading, Page, Section, td, th, when } from "@/components/ui";
 
@@ -11,6 +11,7 @@ export default function ItemPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const { data, error } = useData<ItemDetail>(`/items/${encodeURIComponent(id)}`);
+  const { data: allowance } = useData<Allowance>("/live-runs/allowance");
   const [runError, setRunError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
 
@@ -56,7 +57,7 @@ export default function ItemPage() {
         aside={
           <button
             onClick={startRun}
-            disabled={starting || data.run_in_progress || data.quotes.length === 0}
+            disabled={starting || data.run_in_progress || data.quotes.length === 0 || !!allowance?.reason}
             className="rounded bg-slate-900 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-40"
           >
             {data.run_in_progress ? "A run is in progress" : starting ? "Starting…" : "Run the agent on this item"}
@@ -64,6 +65,17 @@ export default function ItemPage() {
         }
       >
         {runError && <ErrorBox message={runError} />}
+        {allowance &&
+          (allowance.reason ? (
+            <p className="mb-3 text-sm text-amber-800">{allowance.reason}</p>
+          ) : (
+            <p className="mb-3 text-xs text-slate-500">
+              Live runs call the model.{" "}
+              {allowance.left_for_you !== null && <>You have {allowance.left_for_you} left today. </>}
+              The site has {allowance.left_today} left in the last 24 hours, and has spent{" "}
+              {allowance.spent_this_month_usd} of its {allowance.monthly_cap_usd} USD monthly cap.
+            </p>
+          ))}
         <p className="mb-3 text-sm text-slate-600">
           The agent checks compliance and stages a bid draft or RFQs for your approval. It cannot approve or send
           anything.

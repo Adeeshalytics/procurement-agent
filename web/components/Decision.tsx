@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { api, ApiError, type ApprovalRecord, type Status } from "@/lib/api";
+import { useMe } from "@/lib/useMe";
 import { Badge, ErrorBox, when } from "./ui";
 
 /** Approve or reject one version of a draft. The version shown is the version decided. */
@@ -19,6 +20,7 @@ export function Decision({
   const [comment, setComment] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const { isVisitor } = useMe();
 
   async function decide(decision: "approved" | "rejected") {
     setBusy(true);
@@ -38,6 +40,13 @@ export function Decision({
     return (
       <p className="text-sm text-slate-600">
         Version {version} is <Badge value={status} />. Editing it returns it to pending approval.
+      </p>
+    );
+  }
+  if (isVisitor) {
+    return (
+      <p className="text-sm text-slate-600">
+        Version {version} waits for a reviewer. Visitors can look but not approve or reject.
       </p>
     );
   }

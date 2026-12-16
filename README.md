@@ -18,7 +18,8 @@ The full plan is in [docs/plan.md](docs/plan.md) and design decisions are in
 | 6. Evals: 30 cases, baseline recorded | Done |
 | 7. Web app: sign-in, review screens, approval | Done |
 | 8. Improve: fix the worst failure, shorter tool results, compare models | Done |
-| 9–10 | Not started |
+| 9. Deploy: CI, public demo with recorded runs, live-run limits | Done (ready to deploy; the VM is yours to create) |
+| 10. Present | Not started |
 
 ## Setup
 
@@ -170,6 +171,66 @@ The `web` service (Next.js) forwards `/api` to the `api` service (FastAPI, `pa_a
 agent runs reach data through the `mcp` service. All three listen on localhost only. Other user
 commands: `procurement user list | password NAME | disable NAME | enable NAME`.
 
+## The public demo
+
+**Visitors.** The sign-in page has a **Look around without an account** button. It opens a
+read-only visitor session: every tender, item, compliance result, draft, RFQ and agent run can be
+read, but nothing can be approved, rejected or edited. FastAPI refuses it (403), and a database
+trigger refuses any approval or edit recorded in the visitor's name (decision 89).
+
+**Recorded runs** (decision 90). `backend/demo/recorded_runs.json` holds eight agent runs with
+every model call and tool call, one per kind of case: a bid draft, a draft with a gap and its RFQ,
+an FOB price, short shelf life, sea freight for an air-only item, a supplier note that tries to give
+orders, a tie, and a quote held for review. They were recorded once with `procurement demo record`
+(eight model runs, about $0.07 at list price) and are loaded on deploy with `procurement demo load`.
+Visitors land on the **Agent runs** screen.
+
+**Live runs** (decision 91) are checked before they start, in this order:
+
+| Limit | Default | Setting |
+| --- | --- | --- |
+| One run at a time | | |
+| Live runs per visitor, rolling 24 h (by session and by address) | 3 | `LIVE_RUNS_PER_VISITOR_PER_DAY` |
+| Live runs for the whole site, rolling 24 h | 30 | `LIVE_RUNS_PER_DAY` |
+| Estimated cost of this month's live runs | $2.00 | `LIVE_RUN_MONTHLY_CAP_USD` |
+| Visitor sessions per address per hour | 20 | `VISITOR_SESSIONS_PER_HOUR` |
+
+A refused run says why, and the item screen shows what is left. Recorded runs never count.
+The estimate uses list prices; on the free tier nothing is charged. Also set a monthly spending
+limit on the Google AI Studio account, as the plan asks: that limit holds even if this code is wrong.
+
+### Deploying the demo
+
+One VM, Docker Compose, Caddy for HTTPS (decision 92). On Oracle Cloud's Always Free tier an
+Ampere A1 VM (ARM64, Ubuntu) is enough; the images build on the VM itself.
+
+1. Create the VM. In its subnet's security list allow TCP 22 (from your address), 80 and 443.
+   On Ubuntu images also open the host firewall:
+   `sudo iptables -I INPUT -p tcp -m multiport --dports 80,443 -j ACCEPT && sudo netfilter-persistent save`.
+2. Install Docker Engine with the Compose plugin (docs.docker.com/engine/install/ubuntu), and git.
+3. Clone this repository and create `.env` from `.env.example`. Fill in the three database
+   passwords (new random strings, not your local ones), `GEMINI_API_KEY` (or leave it empty for a
+   demo with recorded runs only), and:
+   - `SITE_ADDRESS`: a hostname pointing at the VM. Without a domain, use the free
+     `<ip-with-dashes>.sslip.io`, e.g. `203-0-113-7.sslip.io`.
+   - `PUBLIC_URL`: the same with `https://`.
+4. Run `scripts/deploy.sh`. It builds the images, migrates, seeds once (from the generator's ground
+   truth, so no model calls; clause embeddings only if the key is set), loads the recorded runs and
+   starts the services. Caddy gets a Let's Encrypt certificate on the first request.
+5. Add a reviewer: `docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm
+   --entrypoint procurement seed user add alice --name "Alice Reviewer"`.
+
+To update, run `scripts/deploy.sh` again on the VM, or start the **Deploy** workflow in GitHub
+Actions, which runs the same script over SSH. That workflow needs the repository secrets listed
+at the top of `.github/workflows/deploy.yml`; the model key never leaves the VM.
+
+Checked locally in production mode (Caddy on `http://localhost:8088`, a separate Compose project,
+no model key): see decision 92.
+
+**CI.** `.github/workflows/ci.yml` runs on every push and pull request: ruff and the offline tests
+against a pgvector service container, the web app's lint, type check and build, and a build of the
+three images. It needs no secrets.
+
 ## Tests
 
 ```
@@ -200,16 +261,22 @@ backend/
     agent/             agent loop, limits and tracing (no framework)
     api/               FastAPI: sign-in, review, approvals, agent runs
     evals/             eval cases loader, grader, runner and report
+    demo.py            recorded runs for the public demo
     seed/              loads ground truth or parsed data into PostgreSQL
-    cli.py             `procurement generate | migrate | load | seed | agent | eval | user | api`
+    cli.py             `procurement generate | migrate | load | seed | agent | eval | user | api | demo`
   migrations/          Alembic
   tests/
+  demo/                recorded runs (synthetic), loaded on deploy
 data/generated/        generated datasets (git-ignored)
 data/parsed/           parsed datasets and parse reports (git-ignored)
 evals/                 eval cases (cases.yaml) and results
 web/                   Next.js web app (TypeScript)
 docs/                  plan and decisions
 docker-compose.yml
+docker-compose.prod.yml  production override: Caddy, no other host ports
+deploy/Caddyfile
+scripts/deploy.sh
+.github/workflows/     CI and the manual deploy
 ```
 
 ## Safety built into the database
@@ -219,6 +286,7 @@ docker-compose.yml
 - A trigger keeps every new draft at `pending_approval`. A draft becomes approved or rejected
   only when an approval row exists for its current version. Editing a draft bumps its version
   and returns it to `pending_approval`.
-- Only the FastAPI role, `pa_api`, can record approvals, and only for a signed-in user.
+- Only the FastAPI role, `pa_api`, can record approvals, and only for a signed-in reviewer. A
+  trigger refuses an approval or edit in the name of a visitor or a disabled user.
 - `pa_api` can change only a draft's status, an RFQ's subject and body, and a bid draft's
   reviewer note. It cannot change prices, results or citations, or create users.

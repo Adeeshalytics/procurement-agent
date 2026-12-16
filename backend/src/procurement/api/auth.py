@@ -25,6 +25,7 @@ from procurement.db import models as m
 
 COOKIE = "pa_session"
 MIN_PASSWORD = 12
+VISITOR = "visitor"  # the built-in read-only account (migration 0004)
 
 password_hash = PasswordHash.recommended()
 # Verified against when the username is unknown, so both cases take about the same time
@@ -35,6 +36,12 @@ _DUMMY_HASH = password_hash.hash("dummy-password-for-timing")
 class CurrentUser:
     username: str
     display_name: str
+    role: str = "reviewer"
+    session_hash: str = ""
+
+    @property
+    def is_visitor(self) -> bool:
+        return self.role != "reviewer"
 
 
 def token_hash(token: str) -> str:
@@ -122,11 +129,11 @@ class LoginLimiter:
 def authenticate(engine: Engine, username: str, password: str) -> CurrentUser | None:
     with engine.connect() as conn:
         row = conn.execute(
-            select(m.User.username, m.User.display_name, m.User.password_hash, m.User.is_active).where(
-                m.User.username == username
-            )
+            select(
+                m.User.username, m.User.display_name, m.User.password_hash, m.User.is_active, m.User.role
+            ).where(m.User.username == username)
         ).one_or_none()
-    if row is None:
+    if row is None or row.role != "reviewer":  # the visitor account has no password
         password_hash.verify(password, _DUMMY_HASH)
         return None
     if not password_hash.verify(password, row.password_hash) or not row.is_active:
@@ -157,7 +164,7 @@ def session_user(engine: Engine, token: str | None) -> CurrentUser | None:
         return None
     with engine.connect() as conn:
         row = conn.execute(
-            select(m.User.username, m.User.display_name)
+            select(m.User.username, m.User.display_name, m.User.role)
             .join(m.Session, m.Session.username == m.User.username)
             .where(
                 m.Session.token_hash == token_hash(token),
@@ -165,7 +172,7 @@ def session_user(engine: Engine, token: str | None) -> CurrentUser | None:
                 m.User.is_active.is_(True),
             )
         ).one_or_none()
-    return CurrentUser(row.username, row.display_name) if row else None
+    return CurrentUser(row.username, row.display_name, row.role, token_hash(token)) if row else None
 
 
 def current_user(request: Request, pa_session: Annotated[str | None, Cookie()] = None) -> CurrentUser:
@@ -175,4 +182,13 @@ def current_user(request: Request, pa_session: Annotated[str | None, Cookie()] =
     return user
 
 
+def reviewer(user: Annotated[CurrentUser, Depends(current_user)]) -> CurrentUser:
+    if user.is_visitor:
+        raise HTTPException(
+            status_code=403, detail="Visitors can look but not decide or edit. Sign in as a reviewer."
+        )
+    return user
+
+
 User = Annotated[CurrentUser, Depends(current_user)]
+Reviewer = Annotated[CurrentUser, Depends(reviewer)]

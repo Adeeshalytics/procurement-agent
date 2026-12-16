@@ -1,0 +1,87 @@
+# Checks every push and pull request. Needs no secrets: the tests use a throwaway database
+# and a fake model; tests that call the real model (-m live) never run here.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      db:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: procurement
+          POSTGRES_PASSWORD: ci-only-owner-password
+          POSTGRES_DB: procurement
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U procurement -d procurement"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      # Throwaway values for the CI database only
+      POSTGRES_PASSWORD: ci-only-owner-password
+      MCP_DB_PASSWORD: ci-only-mcp-password
+      API_DB_PASSWORD: ci-only-api-password
+      DB_HOST: localhost
+      DB_PORT: "5432"
+      GEMINI_API_KEY: ""
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Lint
+        run: uv run ruff check src tests migrations
+      - name: Format
+        run: uv run ruff format --check src tests migrations
+      - name: Tests
+        run: uv run pytest -q
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npx tsc --noEmit
+      - run: npm run build
+        env:
+          API_URL: http://api:8000
+
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build the images
+        run: docker compose build mcp api web
+        env:
+          POSTGRES_PASSWORD: unused
+          MCP_DB_PASSWORD: unused
+          API_DB_PASSWORD: unused

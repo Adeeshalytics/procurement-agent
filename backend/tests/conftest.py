@@ -84,7 +84,7 @@ def api_engine(settings: Settings, db: Engine) -> Engine:
 def clean_workflow(db: Engine):
     yield
     with db.begin() as conn:
-        for table in ("approvals", "bid_drafts", "rfq_drafts", "agent_steps", "agent_runs"):
+        for table in ("approvals", "bid_drafts", "rfq_drafts", "agent_steps", "live_runs", "agent_runs"):
             conn.execute(text(f"DELETE FROM {table}"))
 
 

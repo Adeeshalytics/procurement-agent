@@ -118,6 +118,8 @@ def apply_grants(settings: Settings, database: str | None = None) -> None:
         # Sign-in: read users, manage sessions. Users are created by the owner (CLI).
         sql.SQL("GRANT SELECT ON users TO {}").format(api),
         sql.SQL("GRANT SELECT, INSERT, DELETE ON sessions TO {}").format(api),
+        # Live-run requests, counted for the rate limits (decision 91)
+        sql.SQL("GRANT SELECT, INSERT ON live_runs TO {}").format(api),
         sql.SQL("GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO {}, {}").format(mcp, api),
     ]
     with _connect(settings, database) as conn:

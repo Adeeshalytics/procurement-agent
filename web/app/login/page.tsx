@@ -28,6 +28,20 @@ export default function LoginPage() {
     }
   }
 
+  async function visit() {
+    setBusy(true);
+    setError(null);
+    try {
+      await api("/auth/visit", { method: "POST" });
+      // A full page load on purpose, so every screen starts with the new session
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.assign("/runs");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not reach the server.");
+      setBusy(false);
+    }
+  }
+
   return (
     <main className="flex min-h-screen items-center justify-center px-4">
       <form onSubmit={submit} className="w-full max-w-sm rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
@@ -67,7 +81,18 @@ export default function LoginPage() {
         >
           {busy ? "Signing in…" : "Sign in"}
         </button>
-        <p className="mt-4 text-xs text-slate-500">Synthetic data only. Accounts are created by an administrator.</p>
+        <button
+          type="button"
+          onClick={visit}
+          disabled={busy}
+          className="mt-3 w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+        >
+          Look around without an account
+        </button>
+        <p className="mt-4 text-xs text-slate-500">
+          Synthetic data only. Visitors can read everything and watch recorded agent runs. Reviewer accounts are
+          created by an administrator.
+        </p>
       </form>
     </main>
   );
