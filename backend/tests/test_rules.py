@@ -487,3 +487,24 @@ def test_price_is_exact():
         price_line(Decimal(-1), Decimal(1), Decimal("0.03"))
     with pytest.raises(ValueError):
         price_line(Decimal(1), Decimal(1), Decimal("3"))
+
+
+def test_a_quote_held_for_review_tells_the_agent_to_stage_nothing(base):
+    """Decision 86 (eval X01): with no compliant quote, a quote under review means a person acts next."""
+    inputs, q = base
+    days = int(
+        next(
+            r for r in inputs.requirements if r.kind == "quote_validity_days" and not r.overridden_by
+        ).params["days"]
+    )
+    one_short = inputs.closing_date + timedelta(days=days - 1)
+    misprinted = inputs.model_copy(update={"form_validity_date": one_short})
+    held = q.model_copy(update={"valid_until": one_short})
+    a = assess_item(misprinted.model_copy(update={"quotes": [held]}))
+    assert a.quotes[0].verdict == "needs_review"
+    assert a.selection.result == "no_compliant_quote"
+    assert f"a person must review {q.quote_id} (quote_validity)" in a.selection.reason
+    assert "no bid draft and no RFQ" in a.selection.reason
+    # without a quote under review the reason stays as it was
+    none = assess_item(inputs.model_copy(update={"quotes": [q.model_copy(update={"price_basis": "FOB"})]}))
+    assert none.selection.reason == "no quote passes every check"

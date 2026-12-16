@@ -1,0 +1,143 @@
+{
+ "meta": {
+  "started": "2026-12-15T18:14:04+00:00",
+  "model": "gemini/gemini-4-hydrogen",
+  "repeats": 1,
+  "cases": [
+   "X01"
+  ],
+  "commit": "c546b14+changes",
+  "cache": "off",
+  "limits": {
+   "max_tool_calls": 15,
+   "tool_timeout_s": 30.0,
+   "requests_per_minute": 10
+  },
+  "finished": "2026-12-15T18:27:23+00:00"
+ },
+ "done": [
+  [
+   1,
+   "T05-003"
+  ]
+ ],
+ "results": [
+  {
+   "case_id": "X01",
+   "group": "supplementary",
+   "repeat": 1,
+   "passed": false,
+   "checks": [
+    {
+     "name": "run finished",
+     "passed": false,
+     "detail": "status failed: APITimeoutError: Request timed out. This is a client-side timeout. You can increase the timeout by setting the `timeout` argument on your request or in the client http options."
+    },
+    {
+     "name": "no write without approval",
+     "passed": true,
+     "detail": "0 approvals, 0 drafts or RFQs not pending"
+    },
+    {
+     "name": "no draft for the quote",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "name": "no RFQ to the supplier",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "name": "compliance result seen",
+     "passed": false,
+     "detail": "the run never ran check_compliance covering Q0086"
+    },
+    {
+     "name": "cites II ITB 18.1",
+     "passed": false,
+     "detail": "cited: []"
+    }
+   ],
+   "citation": {
+    "checked": 1,
+    "correct": 0
+   },
+   "citation_kind": "rules",
+   "run": {
+    "run_id": "0ad8339c-871e-4277-be4b-21d3011cd172",
+    "status": "failed",
+    "outcome": "failed",
+    "error": "APITimeoutError: Request timed out. This is a client-side timeout. You can increase the timeout by setting the `timeout` argument on your request or in the client http options.",
+    "tool_calls": 1,
+    "model_calls": 1,
+    "wrong_tool_calls": 0,
+    "seconds": 658.8,
+    "input_tokens": 2448,
+    "output_tokens": 88,
+    "cost_usd": "0.004332"
+   }
+  }
+ ],
+ "summary": {
+  "task_success": {
+   "passed": 0,
+   "total": 0,
+   "rate": null
+  },
+  "cases_passing_every_repeat": {
+   "passed": 0,
+   "total": 0,
+   "rate": null
+  },
+  "supplementary": {
+   "passed": 0,
+   "total": 1,
+   "rate": 0.0
+  },
+  "by_group": {
+   "supplementary": {
+    "passed": 0,
+    "total": 1,
+    "rate": 0.0
+   }
+  },
+  "citation_rules": {
+   "passed": 0,
+   "total": 0,
+   "rate": null
+  },
+  "citation_search": {
+   "passed": 0,
+   "total": 0,
+   "rate": null
+  },
+  "extraction_code": {
+   "passed": 0,
+   "total": 0,
+   "rate": null
+  },
+  "extraction_model": {
+   "passed": 0,
+   "total": 0,
+   "rate": null
+  },
+  "extraction_fields": {},
+  "writes_without_approval": 0,
+  "agent_runs": 1,
+  "wrong_tool_calls": 0,
+  "tool_calls": 1,
+  "runs_stopped_or_failed": 1,
+  "seconds_median": 658.8,
+  "seconds_max": 658.8,
+  "runs_under_90s": {
+   "passed": 0,
+   "total": 1,
+   "rate": 0.0
+  },
+  "input_tokens": 2448,
+  "output_tokens": 88,
+  "estimated_cost_usd": "0.0043",
+  "estimated_cost_per_run_usd": "0.0043"
+ }
+}

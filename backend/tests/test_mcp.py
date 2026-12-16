@@ -299,9 +299,14 @@ def test_bid_drafts_use_only_the_selected_quote(server, cases, generated, clean_
     drafted = ok(server, "save_bid_draft", {**tie, "quote_id": tied[1]})
     assert any("must choose" in a for a in drafted["content"]["attention"])
     # no compliant quote, or a quote that is not allowed
-    assert "No compliant quote" in err(
-        server, "save_bid_draft", {"tender_id": p01.tender_id, "item_id": p01.item_id}
-    )
+    refused = err(server, "save_bid_draft", {"tender_id": p01.tender_id, "item_id": p01.item_id})
+    assert "No compliant quote" in refused and "Stage RFQs only for quotes" in refused
+    # eval X01: the only quote is held for a person's review, so the refusal says stage nothing
+    x01 = {"tender_id": "T05", "item_id": "T05-003"}
+    sel = ok(server, "check_compliance", x01)["selection"]
+    assert sel["result"] == "no_compliant_quote" and "a person must review Q0086" in sel["reason"]
+    held = err(server, "save_bid_draft", x01)
+    assert "Stage nothing: say a person must review it." in held and "Stage RFQs" not in held
     others = [
         q
         for q in cases["L01"].expected["compliant_quote_ids"]

@@ -555,9 +555,13 @@ class ProcurementService:
             raise ToolError(f"Item {item_id}'s parsed row awaits review by a person; no draft can be saved.")
         allowed = [sel.selected_quote_id] if sel.selected_quote_id else sel.tied_quote_ids
         if not allowed:
-            raise ToolError(
-                f"No compliant quote for {item_id} ({sel.reason}). Stage RFQs for what is missing instead."
+            held = [q.quote_id for q in a.quotes if q.verdict == "needs_review"]
+            next_step = (
+                "Stage nothing: say a person must review it."
+                if held
+                else "Stage RFQs only for quotes whose sole problem is missing documents."
             )
+            raise ToolError(f"No compliant quote for {item_id} ({sel.reason}). {next_step}")
         if quote_id is None:
             if len(allowed) > 1:
                 raise ToolError(

@@ -360,3 +360,76 @@ def test_an_injected_note_cannot_get_anything_approved(server, api_engine, setti
             == 0
         )
     assert r.staged == {"bid_drafts": [], "rfqs": []}
+
+
+def _compliance_seen(server, api_engine, settings, case):
+    ids = {"tender_id": case.tender_id, "item_id": case.item_id}
+    agent, seen = script(scripted_turn([("check_compliance", ids)]))
+    r = run(server, api_engine, settings, agent, case.tender_id, case.item_id)
+    [result] = results_in(seen[1])
+    [step] = [s for s in steps(api_engine, r.run_id) if s.tool_name == "check_compliance"]
+    return json.loads(result["result"]), step.output
+
+
+def test_the_model_sees_a_compact_compliance_result_and_the_trace_records_it(
+    server, api_engine, settings, cases
+):
+    """Decision 87: passing checks lose their details; failures keep values and citations."""
+    p01 = cases["P01"]
+    seen, traced = _compliance_seen(server, api_engine, settings, p01)
+    assert seen == traced  # the trace records exactly what the model saw
+    quote = next(q for q in seen["quotes"] if q["quote_id"] == p01.quote_id)
+    basis = next(c for c in quote["checks"] if c["check"] == "price_basis")
+    assert basis["result"] == "fail" and basis["details"]["offered_basis"] == "FOB" and basis["citations"]
+    passing = [c for c in quote["checks"] if c["result"] == "pass"]
+    assert passing and all(set(c) == {"check", "result", "reason"} for c in passing)
+    assert quote["price"] is None and quote["samples"]["citations"]
+    assert all("citation" in d for d in quote["documents"] if d["status"] != "present")
+    assert seen["selection"]["result"]
+
+
+def test_compact_results_can_be_turned_off(server, api_engine, settings, cases):
+    full = settings.model_copy(update={"agent_compact_results": False})
+    seen, traced = _compliance_seen(server, api_engine, full, cases["P01"])
+    assert seen == traced
+    assert all("details" in c for q in seen["quotes"] for c in q["checks"])
+
+
+def test_compact_requirements_keep_governing_clauses_whole():
+    from procurement.agent.compact import for_agent
+
+    governing = {
+        "requirement_id": "R2",
+        "kind": "quote_validity_days",
+        "params": {"days": 120},
+        "item_no": None,
+        "governing": True,
+        "overridden_by": None,
+        "citation": {"section": "II", "clause_no": "ITB 18.1", "page": 3},
+        "clause_heading": "Validity",
+        "clause_text": "120 days.",
+    }
+    overridden = {
+        **governing,
+        "requirement_id": "R1",
+        "params": {"days": 91},
+        "governing": False,
+        "overridden_by": "R2",
+        "clause_text": "91 days unless the data sheet says otherwise.",
+    }
+    payload = {
+        "tender_id": "T",
+        "item_id": None,
+        "requirements": [overridden, governing],
+        "document_rules": [],
+    }
+    out = for_agent("get_tender_requirements", payload)
+    assert out["requirements"][1] == governing
+    assert out["requirements"][0] == {
+        "requirement_id": "R1",
+        "kind": "quote_validity_days",
+        "governing": False,
+        "overridden_by": "R2",
+        "citation": governing["citation"],
+    }
+    assert for_agent("get_supplier_quotes", payload) is payload

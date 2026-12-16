@@ -50,6 +50,7 @@ class Settings(BaseSettings):
     agent_max_steps: int = 15
     agent_tool_timeout_seconds: float = 30.0
     agent_tool_retries: int = 2
+    agent_compact_results: bool = True  # decision 87: shorter tool results for the model
     llm_cache_enabled: bool = True
     llm_cache_dir: Path = REPO_ROOT / ".cache" / "llm"
     # Minimum cosine similarity for a search result (calibrated on probe queries in Stage 2)

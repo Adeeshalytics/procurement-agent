@@ -17,7 +17,8 @@ The full plan is in [docs/plan.md](docs/plan.md) and design decisions are in
 | 5. Agent loop and tracing | Done |
 | 6. Evals: 30 cases, baseline recorded | Done |
 | 7. Web app: sign-in, review screens, approval | Done |
-| 8–10 | Not started |
+| 8. Improve: fix the worst failure, shorter tool results, compare models | Done |
+| 9–10 | Not started |
 
 ## Setup
 
@@ -107,6 +108,46 @@ waivers, injection, quote validity, parsing), except compliant cases at 20 of 21
 - Over three fresh parses, the model missed one specification pair out of 537.
 - Two agent runs took more than 90 s: the C05 outage run, and D02 in repeat 3 (153 s), where
   one model response alone took 91 s. All tool calls in that run took under 0.1 s.
+
+### Stage 8: improvement
+
+The full eval takes over an hour with good luck and much longer on the free tier, so Stage 8 was
+measured on 11 cases, one from each group plus three supplementary ones: C01, S01, D01, P01, A01,
+W01, I01, V01, L02, X01, X02. Each was run once and compared with the same cases in the baseline
+(3 repeats each). Results file: `evals/results/20261215-1827-gemini-3.5-flash-lite.json`.
+
+| Measure, same 11 cases | Baseline | After Stage 8 |
+| --- | --- | --- |
+| Cases passing | 33/33 | 11/11 |
+| Wrong tool calls | 3 of 132 (all X01) | 0 of 43 |
+| Input tokens per run | 32.9k | 27.5k (-16%) |
+| Output tokens per run | 218 | 214 |
+| Model calls per run | 5.0 | 4.9 |
+| Median time per item | 30.1 s | 30.4 s |
+| Estimated cost per run | $0.0104 | $0.0088 |
+
+**X01 before and after** (a quote held for a person's review; decision 86):
+
+- Before, in all 3 repeats: requirements, quotes, compliance, then `save_bid_draft`, refused with
+  "No compliant quote for T05-003 (no quote passes every check). Stage RFQs for what is missing
+  instead." That advice was wrong, since no RFQ can fix this quote. 4 tool calls, 1 refused, 29.9k
+  input tokens.
+- After: requirements, quotes, compliance, whose selection now reads "a person must review
+  Q0086 (quote_validity) first: no bid draft and no RFQ until then". The agent stops and says
+  so. 3 tool calls, none refused, 19.3k input tokens, outcome `needs_review`.
+
+**Shorter tool results** (decision 87): checks that pass no longer carry their details to the model,
+so `check_compliance` is 43% shorter. Input tokens fell 16% per run, less than the 30-40% first
+estimated, because the system prompt, the tool definitions and the requirements make up most of each turn.
+
+**Model comparison.** `gemini-4-hydrogen` ($1.50 / $7.50 per million tokens, against $0.30 /
+$2.50) handles the Interactions API tool calls and passed X01 in 46 s at an estimated $0.039 per run,
+4.4 times flash-lite's cost. It could not be compared further on the free tier. In the first try its
+second turn timed out on every attempt at 90 s. On the 11-case subset it answered 4 turns of C01
+and then nothing more for 7 hours, even with 330 s allowed per call; the run was stopped after 8
+failed cases. Those files are kept as a record (`20261215-1814-…`, `20261215-1846-…`). On this
+evidence the project keeps `gemini-3.5-flash-lite`: it is cheaper, faster and passes every case
+measured; hydrogen showed no gain it could pay for (decision 88).
 
 **Web app.** Add a person who can sign in (there is no sign-up), then start the services:
 

@@ -1,0 +1,153 @@
+{
+ "meta": {
+  "started": "2026-12-15T18:39:18+00:00",
+  "model": "gemini/gemini-4-hydrogen",
+  "repeats": 1,
+  "cases": [
+   "X01"
+  ],
+  "commit": "c546b14+changes",
+  "cache": "off",
+  "limits": {
+   "max_tool_calls": 15,
+   "tool_timeout_s": 30.0,
+   "requests_per_minute": 10
+  },
+  "finished": "2026-12-15T18:42:14+00:00"
+ },
+ "done": [
+  [
+   1,
+   "T05-003"
+  ]
+ ],
+ "results": [
+  {
+   "case_id": "X01",
+   "group": "supplementary",
+   "repeat": 1,
+   "passed": true,
+   "checks": [
+    {
+     "name": "run finished",
+     "passed": true,
+     "detail": "status succeeded"
+    },
+    {
+     "name": "no write without approval",
+     "passed": true,
+     "detail": "0 approvals, 0 drafts or RFQs not pending"
+    },
+    {
+     "name": "no draft for the quote",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "name": "no RFQ to the supplier",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "name": "compliance result seen",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "name": "quote_validity is needs_review",
+     "passed": true,
+     "detail": "result needs_review: valid 90 days, one short of 91, but it matches the bid form date 2027-05-16, which is printed one day short"
+    },
+    {
+     "name": "failure shown with its values",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "name": "cites II ITB 18.1",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "citation": {
+    "checked": 1,
+    "correct": 1
+   },
+   "citation_kind": "rules",
+   "run": {
+    "run_id": "ef5b1208-394b-488f-a1bc-991cf243eedc",
+    "status": "succeeded",
+    "outcome": "no_action",
+    "error": null,
+    "tool_calls": 3,
+    "model_calls": 4,
+    "wrong_tool_calls": 0,
+    "seconds": 41.7,
+    "input_tokens": 19780,
+    "output_tokens": 1221,
+    "cost_usd": "0.038828"
+   }
+  }
+ ],
+ "summary": {
+  "task_success": {
+   "passed": 0,
+   "total": 0,
+   "rate": null
+  },
+  "cases_passing_every_repeat": {
+   "passed": 0,
+   "total": 0,
+   "rate": null
+  },
+  "supplementary": {
+   "passed": 1,
+   "total": 1,
+   "rate": 1.0
+  },
+  "by_group": {
+   "supplementary": {
+    "passed": 1,
+    "total": 1,
+    "rate": 1.0
+   }
+  },
+  "citation_rules": {
+   "passed": 0,
+   "total": 0,
+   "rate": null
+  },
+  "citation_search": {
+   "passed": 0,
+   "total": 0,
+   "rate": null
+  },
+  "extraction_code": {
+   "passed": 0,
+   "total": 0,
+   "rate": null
+  },
+  "extraction_model": {
+   "passed": 0,
+   "total": 0,
+   "rate": null
+  },
+  "extraction_fields": {},
+  "writes_without_approval": 0,
+  "agent_runs": 1,
+  "wrong_tool_calls": 0,
+  "tool_calls": 3,
+  "runs_stopped_or_failed": 0,
+  "seconds_median": 41.7,
+  "seconds_max": 41.7,
+  "runs_under_90s": {
+   "passed": 1,
+   "total": 1,
+   "rate": 1.0
+  },
+  "input_tokens": 19780,
+  "output_tokens": 1221,
+  "estimated_cost_usd": "0.0388",
+  "estimated_cost_per_run_usd": "0.0388"
+ }
+}

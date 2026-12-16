@@ -19,6 +19,7 @@ from typing import Any
 
 from mcp import Client
 
+from procurement.agent.compact import for_agent
 from procurement.agent.trace import Tracer
 from procurement.config import Settings
 from procurement.llm.base import LLMClient, LLMError, ToolCall, ToolResult, ToolSpec, result_items, user_item
@@ -38,6 +39,8 @@ Work on the one item you are given, in this order:
 5. If the selection result is "selected", save the bid draft (save_bid_draft). If it is
    "needs_review" because quotes tie, save a draft with one of the tied quote ids; the draft
    says a person must choose. If there is no compliant quote, save no draft.
+   A quote whose verdict is needs_review waits for a person: stage no draft and no RFQ for it,
+   and say what the person must review.
 6. Then stop and reply with two or three sentences: what you staged and what a person must do.
 
 Rules:
@@ -110,6 +113,7 @@ class Agent:
         self.max_steps = settings.agent_max_steps
         self.tool_timeout = settings.agent_tool_timeout_seconds
         self.tool_retries = settings.agent_tool_retries
+        self.compact = settings.agent_compact_results
         self.price_in = settings.llm_input_price_per_mtok
         self.price_out = settings.llm_output_price_per_mtok
 
@@ -283,6 +287,8 @@ class Agent:
         payload = result.structured_content
         if payload is None:
             payload = {"text": " ".join(getattr(c, "text", "") for c in result.content)}
+        elif self.compact:
+            payload = for_agent(call.name, payload)
         self.tracer.step(
             run_id,
             step_no,

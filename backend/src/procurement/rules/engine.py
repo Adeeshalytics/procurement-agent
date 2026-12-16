@@ -464,7 +464,13 @@ def select_supplier(inputs: ItemInputs, assessments: list[QuoteAssessment]) -> S
             result="needs_review", reason="the parsed schedule row awaits review by a person", **base
         )
     if not compliant:
-        return Selection(result="no_compliant_quote", reason="no quote passes every check", **base)
+        review = [a for a in assessments if a.verdict == "needs_review"]
+        reason = "no quote passes every check"
+        if review:
+            # Decision 86: say plainly that a person acts next, so the agent stages nothing
+            held = "; ".join(f"{a.quote_id} ({', '.join(a.needs_review)})" for a in review)
+            reason += f"; a person must review {held} first: no bid draft and no RFQ until then"
+        return Selection(result="no_compliant_quote", reason=reason, **base)
     lowest = min(totals.values())
     winners = sorted(qid for qid, t in totals.items() if t == lowest)
     if len(winners) > 1:
