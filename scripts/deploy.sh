@@ -15,6 +15,12 @@ fi
 compose build
 compose up -d db
 
+# The seed container runs as uid 1000 and writes to the ./data and ./.cache bind mounts.
+# Docker creates missing ones as root, so hand them to uid 1000 from a root container
+# (no sudo needed here, so the Deploy workflow can run this too).
+mkdir -p data .cache
+compose run --rm --no-deps --user root --entrypoint chown seed -R 1000:1000 /app/data /app/.cache
+
 # Migrations, roles and grants are safe to rerun
 compose run --rm --entrypoint procurement seed migrate
 
